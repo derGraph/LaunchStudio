@@ -114,15 +114,6 @@ header {
   color:var(--accent);
   margin-right:5px;
 }
-.project-title {
-  border-left:1px solid var(--line);
-  padding-left:28px;
-  font-size:12px;
-  color:#aebcc3;
-  display:flex;
-  align-items:center;
-  gap:14px;
-}
 .tag {
   font-size:9px;
   letter-spacing:.7px;
@@ -775,9 +766,6 @@ body.exporting main {
 @media(max-width:1100px) {
   main {
     grid-template-columns:200px minmax(320px,1fr) 240px;
-  }
-  .project-title {
-    display:none;
   }
   header {
     gap:15px;
