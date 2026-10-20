@@ -266,8 +266,8 @@ $('export').onclick=action(async()=>{
     }
     job=await exportRequest('start',{name,muted:video.muted});
     const output=document.createElement('canvas');output.width=job.width;output.height=job.height;
-    notice(`Rendering ${job.codec} MP4 at ${job.width} × ${job.height}, ${job.rate} fps. Every frame is encoded offline.`);
-    showExportProgress('Rendering frames · 0%',`0 / ${job.frames.toLocaleString()} frames`,0);
+    notice(`Rendering ${job.codec} MP4 using ${job.encoder} at ${job.width} × ${job.height}, ${job.rate} fps. Every frame is encoded offline.`);
+    showExportProgress('Rendering frames · 0%',`0 / ${job.frames.toLocaleString()} frames · ${job.encoder}`,0);
     const renderStarted=performance.now();
     await renderFrames({count:job.frames,cancelled:()=>cancelExport,
       render:async frame=>{
@@ -280,7 +280,7 @@ $('export').onclick=action(async()=>{
       },
       progress:frames=>{
         const percent=frames/job.frames*100,speed=frames/((performance.now()-renderStarted)/1000);
-        if(!cancelExport)showExportProgress(`Rendering frames · ${Math.floor(percent)}%`,`${frames.toLocaleString()} / ${job.frames.toLocaleString()} frames · ${speed.toFixed(1)} fps`,percent);
+        if(!cancelExport)showExportProgress(`Rendering frames · ${Math.floor(percent)}%`,`${frames.toLocaleString()} / ${job.frames.toLocaleString()} frames · ${speed.toFixed(1)} fps · ${job.encoder}`,percent);
         $('resolution').textContent=`EXPORT ${job.width} × ${job.height} · ${Math.floor(percent)}%`;
       }
     });

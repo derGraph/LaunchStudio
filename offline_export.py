@@ -8,6 +8,7 @@ import threading
 import uuid
 from fractions import Fraction
 from pathlib import Path
+from hardware_encode import select_encoder
 
 
 class OfflineExports:
@@ -61,24 +62,28 @@ class OfflineExports:
             width, height = height, width
         available = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else (os.cpu_count() or 2)
         workers = max(1, min(8, available - 1))
-        codec = 'libx265' if v['codec_name'] == 'hevc' else 'libx264'
+        family = 'hevc' if v['codec_name'] == 'hevc' else 'h264'
         bitrate = max(1_000_000, int(v.get('bit_rate') or metadata['format'].get('bit_rate') or 20_000_000))
+        encoder = select_encoder(family, width, height, str(rate), bitrate)
+        codec = encoder['name']
         token = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
         cache = self.root / '.export-cache'
         cache.mkdir(exist_ok=True)
         output = cache / f'{token}.mp4'
         log = (cache / f'{token}.log').open('wb')
-        command = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', str(source),
+        command = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', *encoder['inputs'], '-i', str(source),
                    '-f', 'image2pipe', '-framerate', str(rate), '-vcodec', 'png', '-i', 'pipe:0',
                    '-filter_complex_threads', str(min(4, workers)), '-filter_complex',
-                   f'[0:v]setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1,fps={rate},scale=iw:ih:out_range=tv,format=yuv420p[base];[base][1:v]overlay=shortest=1:format=yuv420[out]',
+                   f'[0:v]setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1,fps={rate},scale=iw:ih:out_range=tv,format=yuv420p[base];[base][1:v]overlay=shortest=1:format=yuv420{encoder["filter"]}[out]',
                    '-map', '[out]']
         if not muted:
             command += ['-map', '0:a?']
-        command += ['-c:v', codec, '-preset', 'veryfast', '-b:v', str(bitrate), '-pix_fmt', 'yuv420p', '-color_range', 'tv',
+        command += ['-c:v', codec, *encoder['options'], '-b:v', str(bitrate), '-color_range', 'tv',
                     '-r', str(rate), '-fps_mode', 'cfr', '-frames:v', str(frames), '-c:a', 'copy']
+        if family == 'hevc':
+            command += ['-tag:v', 'hvc1']
         if codec == 'libx265':
-            command += ['-tag:v', 'hvc1', '-x265-params', f'pools={workers}:frame-threads={min(4, workers)}:log-level=error']
+            command += ['-x265-params', f'pools={workers}:frame-threads={min(4, workers)}:log-level=error']
         for field, flag in [('color_space', '-colorspace'), ('color_transfer', '-color_trc'), ('color_primaries', '-color_primaries')]:
             if v.get(field) and v[field] != 'unknown':
                 command += [flag, v[field]]
@@ -94,7 +99,7 @@ class OfflineExports:
                 raise
             self.jobs[token] = dict(process=process, log=log, output=output, count=0, frames=frames, lock=threading.Lock(), imported=imported, name=name)
         return dict(id=token, width=width, height=height, frameRate=float(rate), rate=str(rate), frames=frames,
-                    codec='HEVC' if codec == 'libx265' else 'H.264', bitrate=bitrate)
+                    codec='HEVC' if family == 'hevc' else 'H.264', bitrate=bitrate, encoder=encoder['label'], hardware=encoder['hardware'])
 
     def frame(self, token, index, data):
         job = self.jobs.get(token)
