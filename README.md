@@ -11,7 +11,7 @@ Turn CSV telemetry into configurable video overlays. Telemetry Studio is a local
 - Video/CSV synchronization with anchors and a configurable rate for slow-motion footage.
 - Calculation nodes for arithmetic, unit conversion, and enum-to-text mapping.
 - Mission time and a shared height-above-ground calculation.
-- Browser autosave, imported-media retention, and portable JSON project files.
+- Browser autosave, imported-media retention, and portable project files with embedded media.
 - Offline MP4 export with codec, bitrate, frame-rate, audio, and encoder settings, plus an estimated file size.
 - Automatic GPU encoding when supported, with CPU fallback if hardware probing fails.
 - A JavaScript plugin interface for additional overlay types.
@@ -186,7 +186,7 @@ Browser storage retains overlay and calculation settings, synchronization, expor
 
 Autosave is specific to the browser profile and site address. Changing between `localhost` and `127.0.0.1`, changing the port, clearing site data, or browser storage eviction can make the saved project unavailable. Storage failures are reported; affected files must be reimported. Use one editor tab per project to avoid competing autosaves.
 
-For a portable backup, click **Save project** to download a JSON file. **Open project** restores it. JSON projects contain configuration and file references, not copies of media or plugin code: reimport file-picker media and load required plugins when opening them in another browser. Export preferences are included.
+For a portable backup, click **Save project** to download a `.telemetry` file containing your video, CSV, configuration, and export preferences. **Open project** restores it without reimporting media. The video is stored without re-encoding, so the project file will be roughly as large as the original media. Custom plugin code is not included; load required plugins before opening the project. Older JSON project files still open, but their media may need to be reimported.
 
 ## Exporting video
 

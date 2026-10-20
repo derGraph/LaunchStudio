@@ -5,6 +5,7 @@ import {fillOverlayBackground} from './rendering.js';
 import {startVideoRenderer, cacheSamples} from './playback.js';
 import {renderFrames} from './export-pipeline.js';
 import {estimatedExportBytes,formatFileSize} from './export-settings.js';
+import {packProject,unpackProject} from './project-file.js';
 import {createProjectStorage,storeAsset,loadAsset} from './project-storage.js';
 import {createChartRangeProvider} from './chart.js';
 import {resolveVideoSources, previewSize} from './media.js';
@@ -234,7 +235,25 @@ canvas.onpointerdown=e=>{if(exporting)return;const p=pointer(e),l=[...state.laye
 canvas.onpointermove=e=>{if(!dragging)return;const p=pointer(e),l=state.layers.find(l=>l.id===dragging.id);l.x=p.x-dragging.dx;l.y=p.y-dragging.dy;constrain(l);for(const k of ['x','y']){const input=$(`prop-layer-${k}`);if(input)input.value=(l[k]*100).toFixed(1);}};
 canvas.onpointerup=canvas.onpointercancel=()=>dragging=null;
 
-$('saveProject').onclick=()=>{const invalid=$('nodeList').querySelector('textarea:invalid');if(invalid){invalid.reportValidity();notice('Fix enum mappings before saving.',true);return;}const project=projectSnapshot();download(new Blob([JSON.stringify(project,null,2)],{type:'application/json'}),'flight.telemetry.json');notice('Project saved. Imported files and plugin code must be reattached when reopening.');};
+$('saveProject').onclick=action(async()=>{
+  const invalid=$('nodeList').querySelector('textarea:invalid');if(invalid){invalid.reportValidity();notice('Fix enum mappings before saving.',true);return;}
+  const button=$('saveProject');button.disabled=true;
+  try{
+    notice('Saving project with media…');
+    const project=structuredClone(projectSnapshot()),assets={},csv=state.csv;
+    const videoURL=state.videoSources?.originalURL||state.videoSources?.previewURL;
+    if(project.video.name){
+      if(!videoURL)throw new Error('Reimport the video before saving it in the project.');
+      const response=await fetch(videoURL);if(!response.ok)throw new Error('Could not read the video for saving.');assets.video=await response.blob();project.video.url='';
+    }
+    if(csv){
+      const quote=value=> '"'+String(value).replaceAll('"','""')+'"';
+      assets.csv=new Blob([[csv.headers,...csv.rows].map(row=>row.map(quote).join(',')).join('\n')],{type:'text/csv'});project.csv.url='';
+    }
+    download(packProject(project,assets),'flight.telemetry');
+    notice('Project saved with video and CSV. Custom plugins must be loaded separately.');
+  }finally{button.disabled=false;}
+});
 $('loadProject').onclick=()=>$('projectFile').click();
 function validateProject(p,local=false) {
   validateNodes(p.nodes||[]);
@@ -246,15 +265,16 @@ function validateProject(p,local=false) {
   if(new Set(p.layers.map(l=>l.id)).size!==p.layers.length)throw new Error('Duplicate layer identifiers.');
   for(const item of [p.video,p.csv])if(!local&&item?.url&&!media.some(m=>m.url===item.url))throw new Error('Project references media that is not in this workspace. Import the files first or restore them to the project folder.');
 }
-async function restoreProject(p,local=false) {
+async function restoreProject(p,local=false,embedded={}) {
   validateProject(p,local);
   browserAssets=local?(p.browser?.assets||{}):{};
   exportPreferences={codec:'source',encoder:'auto',frameRate:'source',bitrate:null,includeAudio:null,...p.exportSettings};
   const warnings=[];
-  let csvFile,videoFile;
+  let csvFile=embedded.csv,videoFile=embedded.video;
   if(local){
     for(const kind of ['csv','video'])try{const file=p[kind]?.url?null:await loadAsset(browserAssets[kind]);if(kind==='csv')csvFile=file;else videoFile=file;}catch(error){warnings.push(`Could not restore ${kind}: ${error.message}`);}
   }
+  for(const kind of ['csv','video'])if(embedded[kind])await retainAsset(kind,embedded[kind]);
   const csvAvailable=p.csv?.url&&media.some(m=>m.url===p.csv.url),videoAvailable=p.video?.url&&media.some(m=>m.url===p.video.url);
   state.pendingMapping=p.timeColumn?{column:p.timeColumn,unit:p.timeUnit}:null;
   if(csvFile){await loadCSV(await csvFile.text(),csvFile.name);}
@@ -280,7 +300,8 @@ async function restoreProject(p,local=false) {
 }
 $('projectFile').onchange=action(async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
-  await restoreProject(JSON.parse(await f.text()));
+  const {project,assets}=await unpackProject(f);
+  await restoreProject(project,false,assets);
   autosaveReady=!!projectStorage;
 });
 
