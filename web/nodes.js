@@ -1,0 +1,46 @@
+export const operations = {
+  add:{label:'Add · A + B',run:(a,b)=>a+b}, subtract:{label:'Subtract · A − B',run:(a,b)=>a-b},
+  multiply:{label:'Multiply · A × B',run:(a,b)=>a*b}, divide:{label:'Divide · A ÷ B',run:(a,b)=>b===0?null:a/b},
+  min:{label:'Minimum',run:Math.min}, max:{label:'Maximum',run:Math.max},
+  average:{label:'Average · (A + B) / 2',run:(a,b)=>(a+b)/2},
+  magnitude:{label:'Magnitude · √(A² + B²)',run:Math.hypot},
+  power:{label:'Power · Aᴮ',run:(a,b)=>a**b},
+  abs:{label:'Absolute · |A|',unary:true,run:Math.abs},
+  sqrt:{label:'Square root · √A',unary:true,run:Math.sqrt},
+};
+
+export function validateNodes(nodes) {
+  if(!Array.isArray(nodes)||nodes.length>200)throw new Error('Invalid calculation nodes.');
+  const ids=new Set(nodes.map(n=>n.id));
+  if(ids.size!==nodes.length)throw new Error('Duplicate calculation node IDs.');
+  for(const n of nodes){
+    if(typeof n.id!=='string'||typeof n.name!=='string'||!Object.hasOwn(operations,n.operation))throw new Error('Invalid calculation node.');
+    for(const input of operations[n.operation].unary?[n.a]:[n.a,n.b]) {
+      if(!input||!['field','node','constant','parameter'].includes(input.kind))throw new Error('Invalid node input.');
+      if(input.kind==='parameter'&&input.value!=='launchHeight')throw new Error('Unknown project parameter.');
+      if(input.kind==='constant'&&!Number.isFinite(input.value))throw new Error('A constant must be a finite number.');
+      if(input.kind==='node'&&!ids.has(input.value))throw new Error('A calculation references a missing node.');
+      if(input.kind==='field'&&typeof input.value!=='string')throw new Error('Invalid CSV field reference.');
+    }
+  }
+  const done=new Set(),active=new Set(),map=new Map(nodes.map(n=>[n.id,n]));
+  function visit(id){if(active.has(id))throw new Error('Circular calculation: a node cannot depend on itself.');if(done.has(id))return;active.add(id);const n=map.get(id);for(const input of operations[n.operation].unary?[n.a]:[n.a,n.b])if(input.kind==='node')visit(input.value);active.delete(id);done.add(id);}
+  for(const n of nodes)visit(n.id);
+}
+
+// Resolves a graph at one time. No eval or generated JavaScript is used.
+export function createEvaluator(nodes, rawSample, parameters={}) {
+  const map=new Map(nodes.map(n=>[n.id,n]));
+  return function evaluate(source,time) {
+    const cache=new Map(),active=new Set();
+    function inputValue(input){if(!input)return null;if(input.kind==='constant')return input.value;if(input.kind==='node')return nodeValue(input.value);if(input.kind==='parameter')return parameters[input.value]??null;return rawSample(input.value,time);}
+    function nodeValue(id){
+      if(cache.has(id))return cache.get(id);if(active.has(id))return null;
+      const n=map.get(id),op=n&&Object.hasOwn(operations,n.operation)&&operations[n.operation];if(!op)return null;active.add(id);
+      const a=inputValue(n.a),b=op.unary?0:inputValue(n.b);
+      let result=typeof a==='number'&&Number.isFinite(a)&&typeof b==='number'&&Number.isFinite(b)?op.run(a,b):null;
+      if(!Number.isFinite(result))result=null;active.delete(id);cache.set(id,result);return result;
+    }
+    return source?.startsWith('node:')?nodeValue(source.slice(5)):rawSample(source,time);
+  };
+}

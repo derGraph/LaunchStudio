@@ -1,0 +1,121 @@
+# Telemetry Studio
+
+A local video overlay editor for flight footage and CSV telemetry. Python serves the app and streams media; the browser handles playback, calculations, composition, and export. No dependencies, accounts, or cloud uploads are required.
+
+## Run
+
+Requires Python 3.10+ and a modern browser. Chrome is recommended for WebM recording.
+
+```sh
+python3 server.py
+```
+
+Open **http://localhost:8000**. Use `--port 8080` to choose another port. The server listens only on the local machine.
+
+Choose **Load included flight demo**, or import your own video and CSV. Videos and CSV files placed beside `server.py` also appear in the asset selectors. Local media files are excluded from Git.
+
+The supplied footage uses HEVC. If your browser cannot play it, create H.264 preview copies with the optional FFmpeg helper:
+
+```sh
+python3 prepare_media.py
+# Or convert a particular file:
+python3 prepare_media.py path/to/video.mp4
+```
+
+These `.browser.mp4` copies preserve timing and audio, with 30 fps and dimensions bounded by 720 × 1280. The demo prefers a prepared fast clip; select a prepared slow-motion clip from the video selector. Originals are preserved. Refresh the app after preparing new copies.
+
+## Edit an overlay
+
+1. Add a metric card, text label, progress gauge, or signal trace.
+2. Select its CSV field or calculation output in the Element inspector.
+3. Change labels, units, precision, colors, opacity, position, and size. Position and size are percentages of the video frame, so projects work across resolutions.
+4. Drag an element directly on the preview to move it. Duplicate, hide, delete, and reorder layers in the GUI; the last layer appears in front.
+5. Scrub the timeline or use Space to play/pause and arrow keys to step by 1/60 second. Shift + arrow steps one second. Playback speed changes preview speed independently of data synchronization.
+
+## Synchronize data
+
+In **Data & sync**, select the timestamp column, unit (seconds, milliseconds, microseconds, or ISO date/time), and sample mode. Timestamp detection is a convenience; check the unit for your file.
+
+CSV timestamps are sorted and normalized to the earliest valid timestamp. Each nonempty channel is indexed independently, so sparse rows do not erase other channels. Linear mode interpolates numeric channels between samples. Hold mode keeps the previous value and is useful for discrete status channels; strings always use hold mode. No future values are shown before a field's first sample. After its final sample, a field holds until the end of the entire CSV range. Outside the CSV range, raw data outputs are unavailable (`—`). Invalid timestamp rows are ignored, with the valid row count shown in the assets panel.
+
+The synchronization equation is:
+
+```text
+CSV time = (video time − video anchor) × rate + CSV anchor
+```
+
+Find an identifiable event in the video and CSV, set both anchor times, and adjust the rate if necessary. **Use current playhead** captures the video anchor. A positive CSV anchor starts further into the data; a positive video anchor delays the data start.
+
+For the included `DEMO4_fast.mp4`, use rate `1`. For `DEMO4_slowmo.mp4`, start with `0.125`, since the footage is approximately eight times longer. Anchors still need to be aligned to the event; importing files does not identify launch automatically.
+
+## Launch height
+
+In **Data & sync → Launch height**, choose a numeric altitude field and either enter launch altitude or capture it at the playhead. Use matching units and altitude references. In a metric or gauge, choose **Value reference → Height above launch**:
+
+```text
+height above launch = selected field − launch height
+```
+
+This supports both barometric and GPS altitude, including negative heights below the launch reference. For calculations, the launch height is also available as a live project parameter.
+
+## Calculation nodes
+
+Open **Nodes** and add a calculation. Each input can be a CSV channel, another node output, a constant, or the project's launch height. Outputs are available as `ƒ Node name` in every data overlay, including signal traces. Values are calculated using the same synchronized CSV time as the video preview and export.
+
+Supported operations: add, subtract, multiply, divide, minimum, maximum, average, two-input vector magnitude, power, absolute value, and square root. Chain nodes for more complex calculations. Examples:
+
+| Calculation | Operation | Input A | Input B |
+| --- | --- | --- | --- |
+| Height above launch | Subtract | CSV `baro_height` | Project launch height |
+| Ground speed in km/h | Multiply | CSV `gps_gnd_speed` | Constant `3.6` |
+| Acceleration XY | Magnitude | CSV `acc_x` | CSV `acc_y` |
+| Acceleration XYZ | Magnitude | Node Acceleration XY | CSV `acc_z` |
+
+Circular dependencies are rejected. A node used by another node must be disconnected before deletion. Missing inputs, nonnumeric fields, division by zero, and nonfinite results produce `—` and propagate through dependent nodes. Calculations use predefined operators, without evaluating user-entered JavaScript. Pure constant calculations can produce values outside the CSV time range.
+
+## Save and export
+
+**Save project** downloads a JSON project containing layers, calculations, synchronization, timestamp mapping, and launch height. **Open project** restores those settings. Workspace media is relinked automatically by filename; files imported using a file picker must be reimported. Load custom plugins before opening projects that use them. The project file stores configuration and references, not copies of video, CSV, or plugin code.
+
+**Export video** records the composited canvas to a downloadable WebM at 30 fps, including the media element's audio through Web Audio. Export starts at the beginning and runs in real time at normal video playback speed, retaining your CSV mapping. The preview/export resolution preserves aspect ratio with the longest edge capped at 1920 pixels. Guides are excluded. Keep the tab visible during recording: background tab throttling can drop frames. **Stop & save** downloads a partial recording. Large recordings are buffered in browser memory. Frame-accurate offline rendering and MP4 encoding are future extensions; the current recorder depends on browser playback and recording support.
+
+## Overlay plugin interface
+
+Built-in overlays use the same interface as custom plugins. A plugin is a self-contained ES module with a default export:
+
+```js
+export default {
+  type: 'custom-speed',              // unique lowercase identifier
+  label: 'Custom speed',
+  description: 'Speed readout',
+  defaults: {field: 'gps_gnd_speed', prefix: 'SPEED'},
+  controls: [
+    {key: 'field', label: 'Source', type: 'field'},
+    {key: 'prefix', label: 'Prefix', type: 'text'},
+    {key: 'multiplier', label: 'Multiplier', type: 'number', min: 0, step: 0.1},
+  ],
+  render(ctx, {width, height, props, value, time, videoTime, sample, launchHeight}) {
+    ctx.fillStyle = props.color;
+    ctx.font = `${height * 0.3}px system-ui`;
+    const result = typeof value === 'number' ? value * (props.multiplier ?? 1) : null;
+    ctx.fillText(`${props.prefix} ${result?.toFixed(1) ?? '—'}`, 10, height * 0.6, width - 20);
+  }
+};
+```
+
+Load it using **Add overlay → Load overlay plugin (.js)**. Try [the included compass plugin](web/plugins/compass.example.js). Plugin imports must be self-contained; relative imports from a file-picker Blob URL are not supported. Plugins execute JavaScript in the editor; use trusted code.
+
+`controls` supports `field`, `text`, `number`, `color`, and `select`. Select controls supply `options: [{value: 'x', label: 'X'}]`. Number controls accept `min`, `max`, and `step`. Field selectors include CSV channels and calculation outputs.
+
+The host supplies position, dimensions, visibility, opacity, background, and accent color controls. Each renderer receives a translated, clipped Canvas 2D context and local pixel dimensions. `value` is the selected field or calculation output, with any configured launch reference applied. `sample(source, csvTime)` returns a raw channel or calculation at a specific time; calculated source IDs use `node:<id>`. `series` exposes the raw indexed telemetry while the playhead is inside the data range. All drawing should be synchronous. The same renderer runs in preview and export. Render errors are reported and isolated from other overlays.
+
+## Verification
+
+Node 22+ runs the data, launch-height, plugin registry, and calculation graph tests:
+
+```sh
+npm test
+python3 -m unittest discover -s tests -p 'test_*.py'
+```
+
+The Python tests verify HTTP serving, media inventory, byte-range seeking, and path traversal protection. Tests using the included media skip if those local files are absent. Browser preview, file import/download dialogs, audio, and recorder behavior also need a browser smoke test; automated core tests do not verify media decoding or visual layout.
