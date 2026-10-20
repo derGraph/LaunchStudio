@@ -83,10 +83,10 @@ export function validateNodes(nodes) {
 export function createEvaluator(nodes, rawSample, parameters={}) {
   const map=new Map(nodes.map(n=>[n.id,n]));
   const mappings=new Map(nodes.filter(n=>n.operation==='enum').map(n=>[n.id,parseEnumMappings(n.mapping??'')]));
-  // Evaluations receive CSV time. Invert its offset/rate to recover elapsed
-  // video seconds since the video anchor, including for historical chart samples.
+  // CSV time already includes the sync rate. Remove only the CSV anchor
+  // so mission time is zero at the video anchor and retains slow-motion scaling.
   function missionTime(time) {
-    const value=(time-(parameters.sync?.dataAnchor??0))/(parameters.sync?.rate??1);
+    const value=time-(parameters.sync?.dataAnchor??0);
     return Number.isFinite(value)?value:null;
   }
   return function evaluate(source,time) {

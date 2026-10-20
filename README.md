@@ -100,7 +100,7 @@ Set **Text for unmapped values** to a fallback such as `Unknown`. Select the nod
 
 Enum nodes hold the last CSV sample even when the project uses linear interpolation, including through intermediate calculation nodes. Other numeric overlays keep their configured interpolation. Mapping text and fallback labels are saved with the node graph. Enum outputs can feed another enum node; numeric arithmetic does not accept their text output.
 
-**Mission time (s)** is available directly in overlay field selectors and as a calculation input. It is elapsed video time relative to the video anchor: `video time − video anchor`. At the video anchor it is zero; before the anchor it is negative. CSV anchor and sync rate still control telemetry alignment, but do not offset or scale this clock. It follows seeks and uses the exact output frame time during offline export.
+**Mission time (s)** is available directly in overlay field selectors and as a calculation input. It is scaled elapsed time relative to the video anchor: `(video time − video anchor) × sync rate`. At the video anchor it is zero; before the anchor it is negative. The CSV anchor does not offset this clock. For example, at the slow-motion sync rate of ⅛, eight video seconds advance mission time by one second. It follows seeks and uses the exact output frame time during offline export.
 
 ## Save and export
 
