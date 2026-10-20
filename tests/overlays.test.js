@@ -30,12 +30,12 @@ function drawingContext(){
   for(const method of ['beginPath','moveTo','lineTo','rect','clip','stroke','arc','fillText','setLineDash'])ctx[method]=(...args)=>calls.push([method,...args]);
   return {ctx,calls};
 }
-test('chart draws its NOW marker even when data is unavailable',()=>{
+test('chart draws its time marker without a timestamp label even when data is unavailable',()=>{
   const {ctx,calls}=drawingContext();renderChart(ctx,{width:500,height:200,props,time:20,sample:()=>null});
   const markerX=250;
   assert.ok(calls.some(c=>c[0]==='moveTo'&&Math.abs(c[1]-markerX)<1e-8&&c[2]===50));
   assert.ok(calls.some(c=>c[0]==='lineTo'&&Math.abs(c[1]-markerX)<1e-8&&c[2]===156));
-  assert.ok(calls.some(c=>c[0]==='fillText'&&c[1]==='NOW · 20.00 s'));
+  assert.ok(!calls.some(c=>c[0]==='fillText'&&String(c[1]).startsWith('NOW')));
 });
 test('transparent backgrounds skip filling without fading foreground content',()=>{
   const {ctx,calls}=drawingContext();const layer={props:{background:'#101c22'},backgroundOpacity:0};
@@ -71,7 +71,7 @@ test('signal traces draw current time at the exact center',()=>{
     registry.get(type).render(ctx,{width:500,height:200,props:{field:'acc_y',label:'Old saved trace',window:5,color:'#aaff00'},time,sample:()=>null});
     assert.ok(calls.some(c=>c[0]==='moveTo'&&c[1]===250&&c[2]===50));
     assert.ok(calls.some(c=>c[0]==='lineTo'&&c[1]===250&&c[2]===156));
-    assert.ok(calls.some(c=>c[0]==='fillText'&&c[1]===`NOW · ${time.toFixed(2)} s`));
+    assert.ok(!calls.some(c=>c[0]==='fillText'&&String(c[1]).startsWith('NOW')));
   }
 });
 

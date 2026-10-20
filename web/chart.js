@@ -77,7 +77,7 @@ export function renderChart(ctx,{width:w,height:h,props:p,time,sample,sampleChar
   ctx.strokeStyle='#00000099';ctx.lineWidth=Math.max(4,w/150);ctx.stroke();
   ctx.strokeStyle=p.markerColor||'#ffffff';ctx.lineWidth=Math.max(2,w/300);ctx.stroke();
   if(model.value!==null&&model.value>=model.min&&model.value<=model.max){ctx.fillStyle=p.markerColor||'#ffffff';ctx.beginPath();ctx.arc(x(model.marker),y(model.value),Math.max(2,w*.006),0,Math.PI*2);ctx.fill();}
-  ctx.textAlign='center';ctx.fillStyle=p.markerColor||'#ffffff';ctx.font=`600 ${h*.065}px system-ui`;ctx.fillText(`NOW · ${time.toFixed(2)} s`,nowX,h*.22,w*.6);
+  ctx.font=`600 ${h*.065}px system-ui`;
   for(const fraction of [0,.5,1]){const offset=(fraction-model.marker)*model.span;ctx.fillStyle='#c1cdd2';ctx.textAlign=fraction===0?'left':fraction===1?'right':'center';ctx.fillText(`${offset>0?'+':''}${offset.toFixed(1)} s`,x(fraction),h*.92);}
   ctx.textAlign='left';
 }
