@@ -177,17 +177,15 @@ $('usePlayhead').onclick=()=>{state.sync.videoAnchor=video.currentTime;updateSyn
 $('realtime').onclick=()=>{state.sync.rate=1;updateSyncUI();};$('slowmo').onclick=()=>{state.sync.rate=.125;updateSyncUI();};
 for(const id of ['timeColumn','timeUnit']) $(id).onchange=action(()=>{if(!state.csv)return;const series=buildSeries(state.csv,$('timeColumn').value,$('timeUnit').value);state.series=series;state.timeColumn=$('timeColumn').value;state.timeUnit=$('timeUnit').value;updateDataUI();renderInspector();});
 $('interpolation').onchange=e=>state.interpolation=e.target.value;
-$('videoFile').onchange=action(async e=>{const f=e.target.files[0];if(!f)return;const previous=videoObjectURL;videoObjectURL=URL.createObjectURL(f);try{await loadVideo(videoObjectURL,f.name);await retainAsset('video',f);}finally{if(previous)URL.revokeObjectURL(previous);e.target.value='';}$('videoSelect').value='';});
-$('csvFile').onchange=action(async e=>{const f=e.target.files[0];if(f){await loadCSV(await f.text(),f.name);await retainAsset('csv',f);}e.target.value='';$('csvSelect').value='';});
-$('videoSelect').onchange=action(async e=>{if(!e.target.value)return;await loadVideo(e.target.value,e.target.selectedOptions[0].textContent);delete browserAssets.video;});
-$('csvSelect').onchange=action(async e=>{if(!e.target.value)return;const response=await fetch(e.target.value);if(!response.ok)throw new Error('Could not read CSV.');await loadCSV(await response.text(),e.target.selectedOptions[0].textContent,e.target.value);delete browserAssets.csv;});
+$('videoFile').onchange=action(async e=>{const f=e.target.files[0];if(!f)return;const previous=videoObjectURL;videoObjectURL=URL.createObjectURL(f);try{await loadVideo(videoObjectURL,f.name);await retainAsset('video',f);}finally{if(previous)URL.revokeObjectURL(previous);e.target.value='';}});
+$('csvFile').onchange=action(async e=>{const f=e.target.files[0];if(f){await loadCSV(await f.text(),f.name);await retainAsset('csv',f);}e.target.value='';});
 $('demo').onclick=action(async()=>{
   $('demo').disabled=true;
   try {
     const v=media.find(m=>m.name==='DEMO4_fast.browser.mp4')||media.find(m=>m.name==='DEMO4_fast.mp4')||media.find(m=>/\.(mp4|webm|mov)$/i.test(m.name));const c=media.find(m=>m.name==='DEMO4.csv')||media.find(m=>/\.csv$/i.test(m.name));
     if(!v||!c)throw new Error('No demo media found. Use Import video and Import CSV.');
     const response=await fetch(c.url);if(!response.ok)throw new Error('Could not load demo CSV.');
-    await loadCSV(await response.text(),c.name,c.url);await loadVideo(v.url,v.name);$('videoSelect').value=v.url;$('csvSelect').value=c.url;
+    await loadCSV(await response.text(),c.name,c.url);await loadVideo(v.url,v.name);
     if(!state.layers.length){addLayer('text',{text:'DEMO 04 / FLIGHT TELEMETRY'});addLayer('metric',{label:'ALTITUDE',field:'baro_height',unit:'m'});addLayer('metric',{label:'VERTICAL SPEED',field:'gps_vert_speed',unit:'m/s'});addLayer('gauge');addLayer('sparkline');state.selected=state.layers[1].id;renderLayers();renderInspector();}
     notice('Demo loaded. Set a sync anchor to align the footage with telemetry.');
   }finally{$('demo').disabled=false;}
@@ -256,11 +254,11 @@ async function restoreProject(p,local=false) {
   }
   const csvAvailable=p.csv?.url&&media.some(m=>m.url===p.csv.url),videoAvailable=p.video?.url&&media.some(m=>m.url===p.video.url);
   state.pendingMapping=p.timeColumn?{column:p.timeColumn,unit:p.timeUnit}:null;
-  if(csvFile){await loadCSV(await csvFile.text(),csvFile.name);$('csvSelect').value='';}
-  else if(csvAvailable){const response=await fetch(p.csv.url);if(!response.ok)throw new Error('Saved CSV is unavailable.');await loadCSV(await response.text(),p.csv.name,p.csv.url);$('csvSelect').value=p.csv.url;}
-  else {state.csv=null;state.series=null;state.csvName=p.csv?.name||'';state.csvURL=p.csv?.url||'';$('csvSelect').value='';$('csvMeta').textContent=`Reimport ${state.csvName||'a CSV'}`;$('dataClip').textContent='Reattach telemetry';}
-  if(videoFile){if(videoObjectURL)URL.revokeObjectURL(videoObjectURL);videoObjectURL=URL.createObjectURL(videoFile);await loadVideo(videoObjectURL,videoFile.name);$('videoSelect').value='';}
-  else if(videoAvailable){await loadVideo(p.video.url,p.video.name);$('videoSelect').value=p.video.url;}else {video.pause();video.removeAttribute('src');video.load();state.videoURL=p.video?.url||'';state.videoSources=null;state.videoName=p.video?.name||'';canvas.classList.remove('loaded');$('emptyState').hidden=false;$('videoMeta').textContent=`Reimport ${state.videoName||'a video'}`;}
+  if(csvFile){await loadCSV(await csvFile.text(),csvFile.name);}
+  else if(csvAvailable){const response=await fetch(p.csv.url);if(!response.ok)throw new Error('Saved CSV is unavailable.');await loadCSV(await response.text(),p.csv.name,p.csv.url);}
+  else {state.csv=null;state.series=null;state.csvName=p.csv?.name||'';state.csvURL=p.csv?.url||'';$('csvMeta').textContent=`Reimport ${state.csvName||'a CSV'}`;$('dataClip').textContent='Reattach telemetry';}
+  if(videoFile){if(videoObjectURL)URL.revokeObjectURL(videoObjectURL);videoObjectURL=URL.createObjectURL(videoFile);await loadVideo(videoObjectURL,videoFile.name);}
+  else if(videoAvailable){await loadVideo(p.video.url,p.video.name);}else {video.pause();video.removeAttribute('src');video.load();state.videoURL=p.video?.url||'';state.videoSources=null;state.videoName=p.video?.name||'';canvas.classList.remove('loaded');$('emptyState').hidden=false;$('videoMeta').textContent=`Reimport ${state.videoName||'a video'}`;}
   state.nodes=p.nodes||[];state.layers=p.layers;state.sync=p.sync;state.launchHeight=p.launchHeight??0;state.launchField=p.launchField||'baro_height';updateLaunchUI();state.timeColumn=p.timeColumn;state.timeUnit=p.timeUnit;state.interpolation=p.interpolation==='hold'?'hold':'linear';
   if(state.csv){state.series=buildSeries(state.csv,state.timeColumn,state.timeUnit);updateDataUI();state.pendingMapping=null;}
   migrateHeightReferences(state.nodes,state.layers,state.launchField);validateNodes(state.nodes);if(!$('nodesPanel').hidden)renderNodes();
@@ -387,7 +385,6 @@ $('export').onclick=action(async()=>{
 async function init() {
   groundHeightNode();
   const response=await fetch('/api/media');if(!response.ok)throw new Error('Could not list workspace media.');media=await response.json();
-  for(const m of media){const target=/\.csv$/i.test(m.name)?$('csvSelect'):$('videoSelect');const option=document.createElement('option');option.value=m.url;option.textContent=m.name;target.append(option);}
   if(!media.length)$('demo').hidden=true;renderLayers();renderInspector();
   try{
     projectStorage=createProjectStorage(localStorage);

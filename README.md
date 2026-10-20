@@ -12,7 +12,7 @@ python3 server.py
 
 Open **http://localhost:8000**. Use `--port 8080` to choose another port. The server listens only on the local machine.
 
-Choose **Load included flight demo**, or import your own video and CSV. Videos and CSV files placed beside `server.py` also appear in the asset selectors. Local media files are excluded from Git.
+Choose **Load included flight demo**, or import your own video and CSV. Use the **Import video** and **Import CSV** buttons to choose files; the asset panel has no server-local file dropdowns. Local media files are excluded from Git.
 
 The supplied footage uses HEVC. If your browser cannot play it, create H.264 preview copies with the optional FFmpeg helper:
 
