@@ -100,6 +100,8 @@ Set **Text for unmapped values** to a fallback such as `Unknown`. Select the nod
 
 Enum nodes hold the last CSV sample even when the project uses linear interpolation, including through intermediate calculation nodes. Other numeric overlays keep their configured interpolation. Mapping text and fallback labels are saved with the node graph. Enum outputs can feed another enum node; numeric arithmetic does not accept their text output.
 
+**Mission time (s)** is available directly in overlay field selectors and as a calculation input. It is the synchronized CSV clock in seconds: `(video time − video anchor) × sync rate + CSV anchor`. Zero is the normalized CSV start; times before that can be negative. It follows seeks, sync anchors, and playback rate mapping, and uses the exact output frame time during offline export. Use a Subtract node with a constant launch timestamp if you want a separate launch-relative clock.
+
 ## Save and export
 
 **Save project** downloads a JSON project containing layers, calculations, synchronization, timestamp mapping, and launch height. **Open project** restores those settings. Workspace media is relinked automatically by filename; files imported using a file picker must be reimported. Load custom plugins before opening projects that use them. The project file stores configuration and references, not copies of video, CSV, or plugin code.

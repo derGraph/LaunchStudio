@@ -68,7 +68,7 @@ export function validateNodes(nodes) {
     if(n.operation==='enum'){parseEnumMappings(n.mapping??'');if(n.fallback!=null&&typeof n.fallback!=='string')throw new Error('Enum fallback must be text.');}
     for(const input of operations[n.operation].unary?[n.a]:[n.a,n.b]) {
       if(!input||!['field','node','constant','parameter'].includes(input.kind))throw new Error('Invalid node input.');
-      if(input.kind==='parameter'&&input.value!=='launchHeight')throw new Error('Unknown project parameter.');
+      if(input.kind==='parameter'&&!['launchHeight','missionTime'].includes(input.value))throw new Error('Unknown project parameter.');
       if(input.kind==='constant'&&!Number.isFinite(input.value))throw new Error('A constant must be a finite number.');
       if(input.kind==='node'&&!ids.has(input.value))throw new Error('A calculation references a missing node.');
       if(input.kind==='field'&&typeof input.value!=='string')throw new Error('Invalid CSV field reference.');
@@ -84,9 +84,10 @@ export function createEvaluator(nodes, rawSample, parameters={}) {
   const map=new Map(nodes.map(n=>[n.id,n]));
   const mappings=new Map(nodes.filter(n=>n.operation==='enum').map(n=>[n.id,parseEnumMappings(n.mapping??'')]));
   return function evaluate(source,time) {
+    if(source==='parameter:missionTime')return Number.isFinite(time)?time:null;
     if(!source?.startsWith('node:'))return rawSample(source,time);
     const cache=new Map(),active=new Set();
-    function inputValue(input,hold){if(!input)return null;if(input.kind==='constant')return input.value;if(input.kind==='node')return nodeValue(input.value,hold);if(input.kind==='parameter')return parameters[input.value]??null;return rawSample(input.value,time,hold);}
+    function inputValue(input,hold){if(!input)return null;if(input.kind==='constant')return input.value;if(input.kind==='node')return nodeValue(input.value,hold);if(input.kind==='parameter')return input.value==='missionTime'?(Number.isFinite(time)?time:null):(parameters[input.value]??null);return rawSample(input.value,time,hold);}
     function nodeValue(id,hold=false){
       const cacheKey=id+':'+hold;
       if(cache.has(cacheKey))return cache.get(cacheKey);if(active.has(id))return null;

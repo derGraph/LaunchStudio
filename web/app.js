@@ -32,8 +32,8 @@ function action(fn) {return async (...args)=>{try {await fn(...args);} catch(err
 function groundHeightNode() {return ensureGroundHeightNode(state.nodes,state.launchField);}
 function selected() {return state.layers.find(x=>x.id===state.selected);}
 function rawFields() {return Object.keys(state.series?.fields||{}).filter(f=>state.series.fields[f].length);}
-function fieldNames() {return [...rawFields(),...state.nodes.map(n=>'node:'+n.id)];}
-function fieldLabel(key) {return key?.startsWith('node:')?'ƒ '+(state.nodes.find(n=>n.id===key.slice(5))?.name||'Missing node'):key;}
+function fieldNames() {return ['parameter:missionTime',...rawFields(),...state.nodes.map(n=>'node:'+n.id)];}
+function fieldLabel(key) {if(key==='parameter:missionTime')return 'Mission time (s)';return key?.startsWith('node:')?'ƒ '+(state.nodes.find(n=>n.id===key.slice(5))?.name||'Missing node'):key;}
 
 function syncTime() {return dataTime(video.currentTime,state.sync);}
 function download(blob,name) {const url=URL.createObjectURL(blob), a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
@@ -81,7 +81,7 @@ function constrain(l) {l.w=Math.max(.05,Math.min(1,l.w));l.h=Math.max(.03,Math.m
 function nodeInput(node, key) {
   const input=node[key]||{kind:'constant',value:0};
   const source=input.kind==='constant'?'constant':input.kind+':'+input.value;
-  const options=[{value:'constant',label:'Constant number'},{value:'parameter:launchHeight',label:'Project · launch height'},...rawFields().map(f=>({value:'field:'+f,label:'CSV · '+f})),...state.nodes.filter(n=>n.id!==node.id).map(n=>({value:'node:'+n.id,label:'ƒ '+n.name}))];
+  const options=[{value:'constant',label:'Constant number'},{value:'parameter:launchHeight',label:'Project · launch height'},{value:'parameter:missionTime',label:'Mission time (s)'},...rawFields().map(f=>({value:'field:'+f,label:'CSV · '+f})),...state.nodes.filter(n=>n.id!==node.id).map(n=>({value:'node:'+n.id,label:'ƒ '+n.name}))];
   if(!options.some(o=>o.value===source))options.push({value:source,label:'Missing · '+input.value});
   return `<label>Input ${key.toUpperCase()}<select data-node-input="${key}">${options.map(o=>`<option value="${esc(o.value)}" ${source===o.value?'selected':''}>${esc(o.label)}</option>`).join('')}</select></label>${input.kind==='constant'?`<input aria-label="Constant ${key.toUpperCase()}" data-constant="${key}" type="number" step="any" value="${input.value}">`:''}`;
 }

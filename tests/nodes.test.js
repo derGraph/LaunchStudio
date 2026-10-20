@@ -89,3 +89,17 @@ test('built-in node avoids user ID collisions and migrates calculated altitude s
   assert.notEqual(ground.id,'height-above-ground');assert.equal(nodes[0].operation,'multiply');
   assert.equal(createEvaluator(nodes,()=>150,{launchHeight:200})(layers[0].props.field,0),100);
 });
+
+test('mission time is a seconds-valued source and node input at each evaluation timestamp',()=>{
+  const graph=[calculation('elapsed','subtract',{kind:'parameter',value:'missionTime'},constant(10)),calculation('double','multiply',node('elapsed'),constant(2))];
+  validateNodes(graph);
+  const evaluate=createEvaluator(graph,()=>null);
+  for(const time of [-3,0,10,12.345,1001/30000]){
+    assert.equal(evaluate('parameter:missionTime',time),time);
+    assert.equal(evaluate('node:elapsed',time),time-10);
+    assert.equal(evaluate('node:double',time),(time-10)*2);
+  }
+  assert.equal(evaluate('parameter:missionTime',NaN),null);
+  assert.equal(evaluate('node:elapsed',NaN),null);
+  validateNodes(JSON.parse(JSON.stringify(graph)));
+});
