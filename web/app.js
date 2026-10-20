@@ -1,3 +1,4 @@
+import {snapOverlay,drawAlignmentGuides} from './guides.js';
 import {parseCSV, buildSeries, sample, dataTime} from './data.js';
 import {registry, registerOverlay, migrateLegacyOverlays} from './plugins.js';
 import {operations, validateNodes, createEvaluator, parseEnumMappings, ensureGroundHeightNode, migrateHeightReferences} from './nodes.js';
@@ -210,6 +211,7 @@ function draw(source=video,target=canvas,mediaTime=source.currentTime,overlayOnl
     ctx.restore();
     if(state.guides&&!exporting&&l.id===state.selected){ctx.save();ctx.strokeStyle='#b9ef63';ctx.lineWidth=Math.max(1,w/600);ctx.setLineDash([5,4]);ctx.strokeRect(x,y,width,height);ctx.setLineDash([]);for(const [a,b] of [[x,y],[x+width,y],[x,y+height],[x+width,y+height]]){ctx.fillStyle='#b9ef63';ctx.fillRect(a-3,b-3,6,6);}ctx.restore();}
   }
+  if(state.guides&&!exporting&&!overlayOnly&&dragging)drawAlignmentGuides(ctx,w,h,dragging.lines||[],canvas.getBoundingClientRect());
   if(overlayOnly)return;
   const now=performance.now();
   if(!source.paused&&!source.ended&&now-lastUIUpdate<100)return;
@@ -221,7 +223,7 @@ function draw(source=video,target=canvas,mediaTime=source.currentTime,overlayOnl
 startVideoRenderer(video,time=>{if(!exporting)draw(video,canvas,time);},{revision:()=>{
   // Observe editor changes while paused without repainting an unchanged canvas.
   evaluator();
-  return [exporting,state.layers,state.selected,state.guides,state.sync,evaluationRevision,csvGeneration,canvas.width,canvas.height,$('nodesPanel').hidden];
+  return [exporting,dragging?.lines,state.layers,state.selected,state.guides,state.sync,evaluationRevision,csvGeneration,canvas.width,canvas.height,$('nodesPanel').hidden];
 }});
 video.addEventListener('play',()=>{$('play').textContent='Ⅱ';});video.addEventListener('pause',()=>{$('play').textContent='▶';});
 async function togglePlay() {if(!video.src)return;if(video.paused){if(video.currentTime>=video.duration)video.currentTime=0;await video.play();}else video.pause();}
@@ -232,7 +234,7 @@ document.addEventListener('keydown',action(async e=>{if(exporting||$('addDialog'
 let dragging;
 function pointer(e) {const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height};}
 canvas.onpointerdown=e=>{if(exporting)return;const p=pointer(e),l=[...state.layers].reverse().find(l=>l.visible&&p.x>=l.x&&p.x<=l.x+l.w&&p.y>=l.y&&p.y<=l.y+l.h);state.selected=l?.id;if(l){dragging={id:l.id,dx:p.x-l.x,dy:p.y-l.y};canvas.setPointerCapture(e.pointerId);}renderLayers();renderInspector();};
-canvas.onpointermove=e=>{if(!dragging)return;const p=pointer(e),l=state.layers.find(l=>l.id===dragging.id);l.x=p.x-dragging.dx;l.y=p.y-dragging.dy;constrain(l);for(const k of ['x','y']){const input=$(`prop-layer-${k}`);if(input)input.value=(l[k]*100).toFixed(1);}};
+canvas.onpointermove=e=>{if(!dragging)return;const p=pointer(e),l=state.layers.find(l=>l.id===dragging.id);if(!l)return;const position={x:p.x-dragging.dx,y:p.y-dragging.dy};if(state.guides&&!e.altKey){const snapped=snapOverlay(l,position,state.layers,canvas.getBoundingClientRect(),dragging.locks);l.x=snapped.x;l.y=snapped.y;dragging.locks=snapped.locks;dragging.lines=snapped.lines;}else{l.x=position.x;l.y=position.y;dragging.locks={};dragging.lines=[];}constrain(l);for(const k of ['x','y']){const input=$(`prop-layer-${k}`);if(input)input.value=(l[k]*100).toFixed(1);}};
 canvas.onpointerup=canvas.onpointercancel=()=>dragging=null;
 
 $('saveProject').onclick=action(async()=>{

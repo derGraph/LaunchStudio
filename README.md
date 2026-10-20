@@ -302,3 +302,7 @@ Useful starting points:
 ## License
 
 This repository does not currently include a `LICENSE` file.
+
+### Alignment guides
+
+With guides enabled, drag an overlay to snap its edges or center to the canvas edges, center, 5% margins, or other visible overlays. Cyan alignment lines show the active snap. Snapping engages within 10 displayed pixels and holds until you move 20 pixels away. Hold **Alt** while dragging to bypass snapping. Turn guides off for free placement. Guides are editor-only and never appear in exports.
