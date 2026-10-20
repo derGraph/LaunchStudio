@@ -49,9 +49,9 @@ function axisLabel(value) {
   return Math.abs(value)<.01?value.toExponential(1):Number(value.toPrecision(3)).toString();
 }
 
-export function renderChart(ctx,{width:w,height:h,props:p,time,sample,getChartRange}) {
+export function renderChart(ctx,{width:w,height:h,props:p,time,sample,sampleChart=sample,getChartRange}) {
   const fixed=p.scale==='fixed'&&Number.isFinite(p.min)&&Number.isFinite(p.max)&&p.max>p.min;
-  const model=chartWindow(time,p,sample,240,fixed?null:getChartRange?.(p.field)),left=w*.14,right=w*.86,top=h*.25,bottom=h*.78;
+  const model=chartWindow(time,p,sampleChart,240,fixed?null:getChartRange?.(p.field)),left=w*.14,right=w*.86,top=h*.25,bottom=h*.78;
   const x=f=>left+(right-left)*f,y=v=>bottom-(v-model.min)/(model.max-model.min)*(bottom-top);
   ctx.fillStyle=p.color;ctx.font=`600 ${h*.09}px system-ui`;ctx.fillText(p.label||'CHART',w*.06,h*.13,w*.45);
   ctx.textAlign='right';ctx.fillStyle='#ffffff';ctx.fillText(model.value===null?'—':`${model.value.toFixed(2)} ${p.unit||''}`,right,h*.13,w*.34);

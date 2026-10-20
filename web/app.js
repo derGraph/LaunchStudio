@@ -2,6 +2,7 @@ import {parseCSV, buildSeries, sample, dataTime} from './data.js';
 import {registry, registerOverlay, migrateLegacyOverlays} from './plugins.js';
 import {operations, validateNodes, createEvaluator, parseEnumMappings, ensureGroundHeightNode, migrateHeightReferences} from './nodes.js';
 import {fillOverlayBackground} from './rendering.js';
+import {startVideoRenderer, cacheSamples} from './playback.js';
 import {createChartRangeProvider} from './chart.js';
 import {resolveVideoSources, previewSize, exportSettings} from './media.js';
 
@@ -9,14 +10,18 @@ const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('preview'), ctx = canvas.getContext('2d');
 const state = {nodes:[],layers:[], selected:null, csv:null, series:null, csvName:'', videoName:'', videoURL:'', csvURL:'', sync:{videoAnchor:0,dataAnchor:0,rate:1}, launchHeight:0, launchField:'baro_height', guides:true, timeColumn:'', timeUnit:'us', interpolation:'linear', pendingMapping:null};
 let exportRender=null;
-let chartRangeSeries,chartRangeKey,chartRangeProvider;
-function getChartRangeProvider(resolve) {
+let evaluationSeries,evaluationKey,evaluationResolve,chartRangeProvider,chartSample,evaluationRevision=0;
+function evaluator() {
   const key=JSON.stringify([state.nodes,state.launchHeight,state.interpolation]);
-  if(!chartRangeProvider||chartRangeSeries!==state.series||chartRangeKey!==key){
-    chartRangeSeries=state.series;chartRangeKey=key;
-    chartRangeProvider=createChartRangeProvider(state.series,state.nodes,resolve);
+  if(!evaluationResolve||evaluationSeries!==state.series||evaluationKey!==key){
+    evaluationSeries=state.series;evaluationKey=key;
+    evaluationRevision++;
+    const series=state.series,interpolation=state.interpolation;
+    evaluationResolve=createEvaluator(state.nodes,(field,t,hold=false)=>series&&t>=0&&t<=series.duration?sample(series.fields[field],t,!hold&&interpolation==='linear'):null,{launchHeight:state.launchHeight});
+    chartRangeProvider=createChartRangeProvider(series,state.nodes,evaluationResolve);
+    chartSample=cacheSamples(evaluationResolve);
   }
-  return chartRangeProvider;
+  return evaluationResolve;
 }
 let media = [], videoObjectURL, csvGeneration = 0, videoGeneration = 0, recorder = null, exporting = false, toastTimer, pluginURLs = [], paintErrors = new Set();
 const icons = {metric:'▤', text:'T', gauge:'◒', sparkline:'⌁'};
@@ -29,7 +34,7 @@ function selected() {return state.layers.find(x=>x.id===state.selected);}
 function rawFields() {return Object.keys(state.series?.fields||{}).filter(f=>state.series.fields[f].length);}
 function fieldNames() {return [...rawFields(),...state.nodes.map(n=>'node:'+n.id)];}
 function fieldLabel(key) {return key?.startsWith('node:')?'ƒ '+(state.nodes.find(n=>n.id===key.slice(5))?.name||'Missing node'):key;}
-function evaluator() {return createEvaluator(state.nodes,(field,t,hold=false)=>state.series&&t>=0&&t<=state.series.duration?sample(state.series.fields[field],t,!hold&&state.interpolation==='linear'):null,{launchHeight:state.launchHeight});}
+
 function syncTime() {return dataTime(video.currentTime,state.sync);}
 function download(blob,name) {const url=URL.createObjectURL(blob), a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
 function setTab(name) {document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));$('elementPanel').hidden=name!=='element';$('syncPanel').hidden=name!=='sync';$('nodesPanel').hidden=name!=='nodes';if(name==='nodes')renderNodes();}
@@ -163,26 +168,34 @@ $('demo').onclick=action(async()=>{
   }finally{$('demo').disabled=false;}
 });
 
-function draw(source=video,target=canvas) {
+let lastUIUpdate=-Infinity;
+function draw(source=video,target=canvas,mediaTime=source.currentTime) {
   const ctx=target.getContext('2d'),w=target.width,h=target.height;
   ctx.clearRect(0,0,w,h);ctx.fillStyle='#111719';ctx.fillRect(0,0,w,h);
   if(source.readyState>=2)ctx.drawImage(source,0,0,w,h);
-  const resolve=evaluator(),getChartRange=getChartRangeProvider(resolve), time=dataTime(source.currentTime,state.sync), inRange=state.series&&time>=0&&time<=state.series.duration;
+  const resolve=evaluator(),getChartRange=chartRangeProvider, time=dataTime(mediaTime,state.sync), inRange=state.series&&time>=0&&time<=state.series.duration;
   for(const l of state.layers) {
     if(!l.visible)continue;const plugin=registry.get(l.type);if(!plugin)continue;
     const x=l.x*w,y=l.y*h,width=l.w*w,height=l.h*h;
     ctx.save();ctx.translate(x,y);ctx.globalAlpha=l.opacity;
     ctx.beginPath();ctx.roundRect(0,0,width,height,Math.min(width,height)*.07);fillOverlayBackground(ctx,l);ctx.clip();
-    try {plugin.render(ctx,{width,height,props:l.props,time,videoTime:source.currentTime,series:inRange?state.series:null,value:resolve(l.props.field,time),launchHeight:state.launchHeight,sample:(field,t=time)=>resolve(field,t),getChartRange});}
+    try {plugin.render(ctx,{width,height,props:l.props,time,videoTime:mediaTime,series:inRange?state.series:null,value:resolve(l.props.field,time),launchHeight:state.launchHeight,sample:(field,t=time)=>resolve(field,t),sampleChart:chartSample,getChartRange});}
     catch(error){if(!paintErrors.has(l.type)){paintErrors.add(l.type);notice(`Plugin ${l.type}: ${error.message}`,true);}}
     ctx.restore();
     if(state.guides&&!exporting&&l.id===state.selected){ctx.save();ctx.strokeStyle='#b9ef63';ctx.lineWidth=Math.max(1,w/600);ctx.setLineDash([5,4]);ctx.strokeRect(x,y,width,height);ctx.setLineDash([]);for(const [a,b] of [[x,y],[x+width,y],[x,y+height],[x+width,y+height]]){ctx.fillStyle='#b9ef63';ctx.fillRect(a-3,b-3,6,6);}ctx.restore();}
   }
-  $('timecode').innerHTML=`${timecode(source.currentTime)} <span>/ ${timecode(source.duration)}</span>`;$('scrub').value=source.currentTime;
+  const now=performance.now();
+  if(!source.paused&&!source.ended&&now-lastUIUpdate<100)return;
+  lastUIUpdate=now;
+  $('timecode').innerHTML=`${timecode(mediaTime)} <span>/ ${timecode(source.duration)}</span>`;$('scrub').value=source.currentTime;
   $('syncReadout').textContent=`CSV ${time.toFixed(3)} s · ${state.sync.rate}×`;$('sampleState').textContent=!state.series?'NO DATA':inRange?'● DATA IN RANGE':'○ OUTSIDE DATA RANGE';
   if(!$('nodesPanel').hidden)for(const output of $('nodeList').querySelectorAll('[data-node-value]')){const v=resolve('node:'+output.dataset.nodeValue,time);output.textContent=v==null?'—':typeof v==='number'?v.toFixed(3):String(v);}
 }
-function loop() {if(exportRender){draw(exportRender.video,exportRender.canvas);ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(exportRender.canvas,0,0,canvas.width,canvas.height);}else draw();requestAnimationFrame(loop);}requestAnimationFrame(loop);
+startVideoRenderer(video,time=>{if(!exporting)draw(video,canvas,time);},{revision:()=>{
+  // Observe editor changes while paused without repainting an unchanged canvas.
+  evaluator();
+  return [exporting,state.layers,state.selected,state.guides,state.sync,evaluationRevision,csvGeneration,canvas.width,canvas.height,$('nodesPanel').hidden];
+}});
 video.addEventListener('play',()=>{$('play').textContent='Ⅱ';});video.addEventListener('pause',()=>{$('play').textContent='▶';});
 async function togglePlay() {if(!video.src)return;if(video.paused){if(video.currentTime>=video.duration)video.currentTime=0;await video.play();}else video.pause();}
 $('play').onclick=action(togglePlay);$('back').onclick=()=>{video.pause();video.currentTime=Math.max(0,video.currentTime-1/60);};$('forward').onclick=()=>{video.pause();video.currentTime=Math.min(video.duration||0,video.currentTime+1/60);};
@@ -231,7 +244,7 @@ $('export').onclick=action(async()=>{
   let stream,context,finished=false,chunks=[],failed=false,settings;
   exporting=true;document.body.classList.add('exporting');$('export').disabled=true;$('export').textContent='Preparing original…';$('loadProject').disabled=true;$('saveProject').disabled=true;
   const cleanup=()=>{
-    if(finished)return;finished=true;exportRender=null;exporting=false;
+    if(finished)return;finished=true;exportRender?.stop?.();exportRender=null;exporting=false;
     exportVideo.pause();exportVideo.removeAttribute('src');exportVideo.load();exportVideo.remove();
     if(stream)for(const track of stream.getTracks())track.stop();
     if(context)context.close().catch(()=>{});
@@ -269,7 +282,13 @@ $('export').onclick=action(async()=>{
     exportVideo.addEventListener('ended',ended);
     exportVideo.addEventListener('error',()=>{failed=true;notice('Original video decoding failed during export.',true);ended();});
     $('export').disabled=false;$('export').textContent='■ Stop & save';$('resolution').textContent=`EXPORT ${settings.width} × ${settings.height}`;
-    recorder.start(1000);await exportVideo.play();notice(`Exporting original at ${settings.width} × ${settings.height}, ${settings.frameRate.toFixed(2)} fps. Keep this tab visible.`);
+    recorder.start(1000);
+    exportRender.stop=startVideoRenderer(exportVideo,time=>{
+      draw(exportVideo,exportCanvas,time);
+      // Keep the editor preview small; the recorder still receives native pixels.
+      ctx.drawImage(exportCanvas,0,0,canvas.width,canvas.height);
+    });
+    await exportVideo.play();notice(`Exporting original at ${settings.width} × ${settings.height}, ${settings.frameRate.toFixed(2)} fps. Keep this tab visible.`);
   }catch(error){failed=true;if(recorder?.state==='recording')recorder.stop();cleanup();throw error;}
 });
 

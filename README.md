@@ -144,6 +144,8 @@ The host supplies position, dimensions, visibility, opacity, background, and acc
 
 ## Verification
 
+Preview and export paint on decoded video-frame callbacks where supported, using the frame's media timestamp for telemetry. Older browsers fall back to animation callbacks. Unchanged paused previews do not repaint, and timeline/inspector readouts update at 10 Hz during playback. Signal-trace samples, node evaluators, and fitted Metric-card fonts are cached; changing telemetry or calculation settings refreshes the calculation caches. Export still uses the full-resolution original. Recording remains real-time, so decoding and encoding throughput can still limit export smoothness.
+
 Node 22+ runs the data, launch-height, plugin registry, and calculation graph tests:
 
 ```sh
