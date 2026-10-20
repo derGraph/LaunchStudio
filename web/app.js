@@ -3,6 +3,7 @@ import {registry, registerOverlay, migrateLegacyOverlays} from './plugins.js';
 import {operations, validateNodes, createEvaluator, parseEnumMappings, ensureGroundHeightNode, migrateHeightReferences} from './nodes.js';
 import {fillOverlayBackground} from './rendering.js';
 import {startVideoRenderer, cacheSamples} from './playback.js';
+import {renderFrames} from './export-pipeline.js';
 import {createChartRangeProvider} from './chart.js';
 import {resolveVideoSources, previewSize} from './media.js';
 
@@ -267,16 +268,22 @@ $('export').onclick=action(async()=>{
     const output=document.createElement('canvas');output.width=job.width;output.height=job.height;
     notice(`Rendering ${job.codec} MP4 at ${job.width} × ${job.height}, ${job.rate} fps. Every frame is encoded offline.`);
     showExportProgress('Rendering frames · 0%',`0 / ${job.frames.toLocaleString()} frames`,0);
-    for(let frame=0;frame<job.frames;frame++){
-      if(cancelExport)break;
-      draw(video,output,frame/job.frameRate,true);
-      const png=await new Promise((resolve,reject)=>output.toBlob(blob=>blob?resolve(blob):reject(new Error('Could not render overlay frame.')),'image/png'));
-      const response=await fetch('/api/render/frame',{method:'POST',headers:{'X-Export-ID':job.id,'X-Frame-Index':String(frame)},body:png});
-      if(!response.ok){const result=await response.json();throw new Error(result.error||'Frame encoding failed.');}
-      const percent=(frame+1)/job.frames*100;
-      if(!cancelExport)showExportProgress(`Rendering frames · ${Math.floor(percent)}%`,`${(frame+1).toLocaleString()} / ${job.frames.toLocaleString()} frames`,percent);
-      $('resolution').textContent=`EXPORT ${job.width} × ${job.height} · ${Math.floor(percent)}%`;
-    }
+    const renderStarted=performance.now();
+    await renderFrames({count:job.frames,cancelled:()=>cancelExport,
+      render:async frame=>{
+        draw(video,output,frame/job.frameRate,true);
+        return new Promise((resolve,reject)=>output.toBlob(blob=>blob?resolve(blob):reject(new Error('Could not render overlay frame.')),'image/png'));
+      },
+      send:async (frame,png)=>{
+        const response=await fetch('/api/render/frame',{method:'POST',headers:{'X-Export-ID':job.id,'X-Frame-Index':String(frame)},body:png});
+        if(!response.ok){const result=await response.json();throw new Error(result.error||'Frame encoding failed.');}
+      },
+      progress:frames=>{
+        const percent=frames/job.frames*100,speed=frames/((performance.now()-renderStarted)/1000);
+        if(!cancelExport)showExportProgress(`Rendering frames · ${Math.floor(percent)}%`,`${frames.toLocaleString()} / ${job.frames.toLocaleString()} frames · ${speed.toFixed(1)} fps`,percent);
+        $('resolution').textContent=`EXPORT ${job.width} × ${job.height} · ${Math.floor(percent)}%`;
+      }
+    });
     if(cancelExport){showExportProgress('Export cancelled','The unfinished video was discarded.',0);notice('Export cancelled.');return;}
     showExportProgress('Finishing MP4…',`All ${job.frames.toLocaleString()} frames rendered. Finalizing the video file.`);
     $('resolution').textContent='Finishing MP4 encoding…';

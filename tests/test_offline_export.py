@@ -11,10 +11,10 @@ from pathlib import Path
 from offline_export import OfflineExports
 
 
-def png(width, height, red):
+def png(width, height, red, alpha=255):
     def chunk(kind, data):
         return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
-    rows = b''.join(b'\0' + bytes([red, 0, 0, 255]) * width for _ in range(height))
+    rows = b''.join(b'\0' + bytes([red, 0, 0, alpha]) * width for _ in range(height))
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>2I5B', width, height, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
 
 
@@ -59,6 +59,18 @@ class OfflineExportTest(unittest.TestCase):
         self.assertEqual(len(pixels), job['frames'] * 3)
         for index in range(job['frames']):
             self.assertLess(abs(pixels[index * 3] - index * 15), 8)
+
+    def test_transparent_and_translucent_overlays_preserve_source_pixels(self):
+        job = self.exports.start('source.mp4')
+        for index in range(job['frames']):
+            self.exports.frame(job['id'], index, png(128, 96, 200, [0, 128, 255][index % 3]))
+        result = self.exports.finish(job['id'])
+        output = self.root / '.export-cache' / Path(result['url']).name
+        pixels = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(output), '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'])
+        for index in range(job['frames']):
+            expected = [(0, 0, 255), (100, 0, 127), (200, 0, 0)][index % 3]
+            for channel in range(3):
+                self.assertLess(abs(pixels[index * 3 + channel] - expected[channel]), 10)
 
     def test_import_cancel_and_out_of_order_frames(self):
         source = (self.root / 'source.mp4').read_bytes()

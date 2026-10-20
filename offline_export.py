@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import os
 import subprocess
 import threading
 import uuid
@@ -58,6 +59,8 @@ class OfflineExports:
         rotation = next((s.get('rotation', 0) for s in v.get('side_data_list', []) if 'rotation' in s), 0)
         if abs(rotation) % 180 == 90:
             width, height = height, width
+        available = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else (os.cpu_count() or 2)
+        workers = max(1, min(8, available - 1))
         codec = 'libx265' if v['codec_name'] == 'hevc' else 'libx264'
         bitrate = max(1_000_000, int(v.get('bit_rate') or metadata['format'].get('bit_rate') or 20_000_000))
         token = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
@@ -67,15 +70,15 @@ class OfflineExports:
         log = (cache / f'{token}.log').open('wb')
         command = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', str(source),
                    '-f', 'image2pipe', '-framerate', str(rate), '-vcodec', 'png', '-i', 'pipe:0',
-                   '-filter_complex_threads', '1', '-filter_complex',
-                   f'[0:v]setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1,fps={rate}[base];[base][1:v]overlay=shortest=1:format=auto,scale=iw:ih:out_range=tv,format=yuv420p[out]',
+                   '-filter_complex_threads', str(min(4, workers)), '-filter_complex',
+                   f'[0:v]setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1,fps={rate},scale=iw:ih:out_range=tv,format=yuv420p[base];[base][1:v]overlay=shortest=1:format=yuv420[out]',
                    '-map', '[out]']
         if not muted:
             command += ['-map', '0:a?']
-        command += ['-c:v', codec, '-preset', 'fast', '-b:v', str(bitrate), '-pix_fmt', 'yuv420p', '-color_range', 'tv',
+        command += ['-c:v', codec, '-preset', 'veryfast', '-b:v', str(bitrate), '-pix_fmt', 'yuv420p', '-color_range', 'tv',
                     '-r', str(rate), '-fps_mode', 'cfr', '-frames:v', str(frames), '-c:a', 'copy']
         if codec == 'libx265':
-            command += ['-tag:v', 'hvc1', '-x265-params', 'pools=2:frame-threads=2:log-level=error']
+            command += ['-tag:v', 'hvc1', '-x265-params', f'pools={workers}:frame-threads={min(4, workers)}:log-level=error']
         for field, flag in [('color_space', '-colorspace'), ('color_transfer', '-color_trc'), ('color_primaries', '-color_primaries')]:
             if v.get(field) and v[field] != 'unknown':
                 command += [flag, v[field]]
