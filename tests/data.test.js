@@ -38,6 +38,7 @@ test('plugins can register renderers and reject invalid or duplicate definitions
   assert.deepEqual([...registry.keys()],['chart','metric','text','gauge','sparkline']);
   const p={type:'test-overlay',label:'Test',defaults:{},controls:[],render(){}};registerOverlay(p);assert.equal(registry.get(p.type),p);
   assert.throws(()=>registerOverlay(p));assert.throws(()=>registerOverlay({type:'invalid'}));
+  for(const type of ['metric','gauge'])assert.ok(registry.get(type).controls.every(c=>c.key!=='valueMode'));
 });
 test('actual DEMO4 telemetry produces complete sparse series and finite altitude',{skip:!existsSync(new URL('../DEMO4.csv',import.meta.url))},()=>{
   const csv=parseCSV(readFileSync(new URL('../DEMO4.csv',import.meta.url),'utf8'));

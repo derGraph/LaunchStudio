@@ -16,7 +16,6 @@ const field = {key:'field', label:'CSV field', type:'field'};
 const precision = {key:'precision', label:'Decimal places', type:'number', min:0, max:6, step:1};
 const label = {key:'label', label:'Label', type:'text'};
 const unit = {key:'unit', label:'Unit', type:'text'};
-const valueMode = {key:'valueMode',label:'Value reference',type:'select',options:[{value:'raw',label:'Raw CSV value'},{value:'launch',label:'Height above launch'}]};
 registerOverlay({
   type:'chart',label:'Scrolling chart',description:'Data scrolling beneath a fixed current-time marker',
   defaults:{field:'baro_height',label:'ALTITUDE',unit:'m',window:10,markerColor:'#ffffff',scale:'auto',min:0,max:100},
@@ -24,7 +23,7 @@ registerOverlay({
   render:renderChart,
 });
 function valueText(value, p) { return value == null ? '—' : typeof value === 'number' ? value.toFixed(Math.min(6,Math.max(0,Number(p.precision)||0))) : String(value); }
-registerOverlay({type:'metric', label:'Metric card', description:'A live value with label and unit', defaults:{label:'ALTITUDE', field:'baro_height', unit:'m', precision:1,valueMode:'raw'}, controls:[field,label,unit,precision,valueMode],
+registerOverlay({type:'metric', label:'Metric card', description:'A live value with label and unit', defaults:{label:'ALTITUDE', field:'baro_height', unit:'m', precision:1}, controls:[field,label,unit,precision],
   render(ctx, {width:w,height:h,props:p,value}) {
     ctx.fillStyle=p.color; ctx.font=`600 ${h*.15}px system-ui`; ctx.fillText(p.label.toUpperCase(), w*.08,h*.26);
     ctx.fillStyle='#ffffff'; ctx.font=`600 ${h*.37}px system-ui`; ctx.fillText(valueText(value,p),w*.08,h*.72,w*.72);
@@ -33,7 +32,7 @@ registerOverlay({type:'metric', label:'Metric card', description:'A live value w
 registerOverlay({type:'text',label:'Text label',description:'A title, note, or watermark',defaults:{text:'FLIGHT TEST 04'},controls:[{key:'text',label:'Text',type:'text'}],render(ctx,{width:w,height:h,props:p}) {
   ctx.fillStyle=p.color; ctx.font=`600 ${h*.4}px system-ui`; ctx.textBaseline='middle'; ctx.fillText(p.text,w*.07,h*.5,w*.86); ctx.textBaseline='alphabetic';
 }});
-registerOverlay({type:'gauge',label:'Progress gauge',description:'A value within a configurable range',defaults:{field:'bat_soc',label:'BATTERY',unit:'%',precision:0,min:0,max:100,valueMode:'raw'},controls:[field,label,unit,precision,valueMode,{key:'min',label:'Minimum',type:'number'},{key:'max',label:'Maximum',type:'number'}],render(ctx,{width:w,height:h,props:p,value}) {
+registerOverlay({type:'gauge',label:'Progress gauge',description:'A value within a configurable range',defaults:{field:'bat_soc',label:'BATTERY',unit:'%',precision:0,min:0,max:100},controls:[field,label,unit,precision,{key:'min',label:'Minimum',type:'number'},{key:'max',label:'Maximum',type:'number'}],render(ctx,{width:w,height:h,props:p,value}) {
   ctx.fillStyle='#b6c6ce'; ctx.font=`600 ${h*.15}px system-ui`; ctx.fillText(p.label.toUpperCase(),w*.08,h*.26);
   ctx.fillStyle='#fff'; ctx.font=`600 ${h*.27}px system-ui`; ctx.fillText(`${valueText(value,p)} ${p.unit}`,w*.08,h*.59,w*.84);
   ctx.fillStyle='#33444b'; ctx.fillRect(w*.08,h*.77,w*.84,h*.06);

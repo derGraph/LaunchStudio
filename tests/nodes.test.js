@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {operations,validateNodes,createEvaluator,parseEnumMappings} from '../web/nodes.js';
+import {operations,validateNodes,createEvaluator,parseEnumMappings,ensureGroundHeightNode,migrateHeightReferences} from '../web/nodes.js';
 const constant=value=>({kind:'constant',value});
 const field=value=>({kind:'field',value});
 const node=value=>({kind:'node',value});
@@ -60,4 +60,32 @@ test('enum mappings validate duplicate numeric keys and malformed lines and surv
 test('enum text is safely rejected as an arithmetic operand',()=>{
   const graph=[{...calculation('label','enum',constant(1)),mapping:'1 = Armed'},calculation('bad','add',node('label'),constant(1))];
   assert.equal(createEvaluator(graph,()=>null)('node:bad',0),null);
+});
+test('height above ground is an invisible shared output that follows altitude and ground reference',()=>{
+  const nodes=[],ground=ensureGroundHeightNode(nodes,'baro_height');validateNodes(nodes);
+  const parameters={launchHeight:240};let evaluate=createEvaluator(nodes,f=>({baro_height:290,gps_height:300})[f]??null,parameters);
+  assert.equal(evaluate('node:'+ground.id,0),50);
+  parameters.launchHeight=295;assert.equal(evaluate('node:'+ground.id,0),-5);
+  assert.equal(ensureGroundHeightNode(nodes,'gps_height').id,ground.id);assert.equal(nodes.length,1);
+  evaluate=createEvaluator(nodes,()=>300,parameters);assert.equal(evaluate('node:'+ground.id,0),5);
+  assert.equal(createEvaluator(nodes,()=>null,parameters)('node:'+ground.id,0),null);
+});
+test('legacy overlay height modes migrate to shared nodes without changing their values or creating visible layers',()=>{
+  const nodes=[],layers=[{type:'metric',props:{field:'baro_height',valueMode:'launch'}},{type:'gauge',props:{field:'gps_height',valueMode:'launch'}},{type:'metric',props:{field:'gps_height',valueMode:'launch'}},{type:'chart',props:{field:'baro_height'}}];
+  const ground=migrateHeightReferences(nodes,layers,'baro_height');validateNodes(nodes);
+  const evaluate=createEvaluator(nodes,f=>({baro_height:290,gps_height:305})[f],{launchHeight:240});
+  assert.equal(layers.length,4);assert.equal(nodes.length,2);
+  assert.equal(layers[0].props.field,'node:'+ground.id);assert.equal(evaluate(layers[0].props.field,0),50);
+  assert.equal(evaluate(layers[1].props.field,0),65);assert.equal(layers[1].props.field,layers[2].props.field);
+  assert.equal(layers[3].props.field,'baro_height');assert.ok(layers.every(l=>!('valueMode' in l.props)));
+  migrateHeightReferences(nodes,layers,'baro_height');assert.equal(nodes.length,2);
+  const restored=JSON.parse(JSON.stringify({nodes,layers}));migrateHeightReferences(restored.nodes,restored.layers,'baro_height');validateNodes(restored.nodes);
+  assert.equal(createEvaluator(restored.nodes,()=>290,{launchHeight:240})(restored.layers[0].props.field,0),50);
+});
+test('built-in node avoids user ID collisions and migrates calculated altitude sources',()=>{
+  const nodes=[calculation('height-above-ground','multiply',field('altitude'),constant(2))];
+  const layers=[{props:{field:'node:height-above-ground',valueMode:'launch'}}];
+  const ground=migrateHeightReferences(nodes,layers,'altitude');validateNodes(nodes);
+  assert.notEqual(ground.id,'height-above-ground');assert.equal(nodes[0].operation,'multiply');
+  assert.equal(createEvaluator(nodes,()=>150,{launchHeight:200})(layers[0].props.field,0),100);
 });

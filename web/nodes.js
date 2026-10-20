@@ -10,6 +10,37 @@ export const operations = {
   enum:{label:'Enum → text',unary:true},
 };
 
+function availableNodeId(nodes, base) {
+  const ids=new Set(nodes.map(node=>node.id));
+  let id=base,index=2;
+  while(ids.has(id))id=`${base}-${index++}`;
+  return id;
+}
+
+export function ensureGroundHeightNode(nodes, altitudeField) {
+  let node=nodes.find(n=>n.builtin==='height-above-ground');
+  if(!node){node={id:availableNodeId(nodes,'height-above-ground'),builtin:'height-above-ground'};nodes.push(node);}
+  Object.assign(node,{name:'Height above ground',operation:'subtract',a:{kind:'field',value:altitudeField||''},b:{kind:'parameter',value:'launchHeight'}});
+  return node;
+}
+
+// Upgrade older projects without changing which altitude channel they used.
+export function migrateHeightReferences(nodes, layers, altitudeField) {
+  const ground=ensureGroundHeightNode(nodes,altitudeField);
+  for(const layer of layers){
+    const props=layer.props;
+    if(props?.valueMode==='launch'){
+      const source=props.field||'';
+      const input=source.startsWith('node:')?{kind:'node',value:source.slice(5)}:{kind:'field',value:source};
+      let output=source===altitudeField?ground:nodes.find(n=>n.operation==='subtract'&&n.a?.kind===input.kind&&n.a.value===input.value&&n.b?.kind==='parameter'&&n.b.value==='launchHeight');
+      if(!output){output={id:availableNodeId(nodes,'height-above-ground-channel'),name:`Height above ground · ${source}`,operation:'subtract',a:input,b:{kind:'parameter',value:'launchHeight'}};nodes.push(output);}
+      props.field='node:'+output.id;
+    }
+    if(props)delete props.valueMode;
+  }
+  return ground;
+}
+
 export function parseEnumMappings(text) {
   if(typeof text!=='string')throw new Error('Enum mappings must be text.');
   const mapping=new Map();

@@ -1,6 +1,6 @@
-import {parseCSV, buildSeries, sample, dataTime, referenceValue} from './data.js';
+import {parseCSV, buildSeries, sample, dataTime} from './data.js';
 import {registry, registerOverlay} from './plugins.js';
-import {operations, validateNodes, createEvaluator, parseEnumMappings} from './nodes.js';
+import {operations, validateNodes, createEvaluator, parseEnumMappings, ensureGroundHeightNode, migrateHeightReferences} from './nodes.js';
 import {fillOverlayBackground} from './rendering.js';
 import {createChartRangeProvider} from './chart.js';
 import {resolveVideoSources, previewSize, exportSettings} from './media.js';
@@ -24,6 +24,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<'
 const timecode = t => {t=Number.isFinite(t)?Math.max(0,t):0;return `${String(Math.floor(t/60)).padStart(2,'0')}:${(t%60).toFixed(3).padStart(6,'0')}`;};
 function notice(text, error=false) { $('toast').textContent=text; $('toast').style.background=error?'#f0c0b5':'#e3eddd'; $('toast').classList.add('show'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>$('toast').classList.remove('show'),5000); $('status').textContent=text; }
 function action(fn) {return async (...args)=>{try {await fn(...args);} catch(error){console.error(error);notice(error.message,true);}};}
+function groundHeightNode() {return ensureGroundHeightNode(state.nodes,state.launchField);}
 function selected() {return state.layers.find(x=>x.id===state.selected);}
 function rawFields() {return Object.keys(state.series?.fields||{}).filter(f=>state.series.fields[f].length);}
 function fieldNames() {return [...rawFields(),...state.nodes.map(n=>'node:'+n.id)];}
@@ -51,7 +52,7 @@ function renderInspector() {
   const l=selected(), host=$('inspector');$('inspectorEmpty').hidden=!!l;
   if(!l){host.innerHTML='';return;}
   const plugin=registry.get(l.type);
-  host.innerHTML=`<div class="property-heading"><span class="layer-symbol">${icons[l.type]||'◇'}</span><div><strong>${esc(plugin.label)}</strong><small>OVERLAY ELEMENT</small></div></div>${control({key:'name',label:'Layer name',type:'text'},'layer',l.name)}<div class="section-title">CONTENT</div>${plugin.controls.map(c=>control(c,'props',l.props[c.key]??plugin.defaults?.[c.key])).join('')}<div class="section-title spaced">POSITION & SIZE <span>% OF FRAME</span></div><div class="property-grid">${[{key:'x',label:'X position',min:0,max:99},{key:'y',label:'Y position',min:0,max:99},{key:'w',label:'Width',min:5,max:100},{key:'h',label:'Height',min:3,max:100}].map(c=>control({...c,type:'number',step:.1},'layer',Math.round(l[c.key]*1000)/10)).join('')}</div><div class="section-title spaced">APPEARANCE</div><div class="property-grid">${control({key:'color',label:'Accent color',type:'color'},'props',l.props.color)}${control({key:'background',label:'Background',type:'color'},'props',l.props.background)}</div>${control({key:'backgroundOpacity',label:'Background opacity (0 = transparent)',type:'number',min:0,max:1,step:.05},'layer',l.backgroundOpacity??1)}<label class="check-label"><input id="transparentBackground" type="checkbox" ${(l.backgroundOpacity??1)===0?'checked':''}>Transparent background</label>${control({key:'opacity',label:'Opacity',type:'number',min:0,max:1,step:.05},'layer',l.opacity)}<label class="check-label"><input id="layerVisible" type="checkbox" ${l.visible?'checked':''}>Visible in preview & export</label><div class="actions-row"><button id="moveBack">↓ Back</button><button id="moveFront">↑ Front</button></div><div class="actions-row"><button id="duplicate">Duplicate</button><button id="deleteLayer" class="danger">Delete</button></div>`;
+  host.innerHTML=`<div class="property-heading"><span class="layer-symbol">${icons[l.type]||'◇'}</span><div><strong>${esc(plugin.label)}</strong><small>OVERLAY ELEMENT</small></div></div>${control({key:'name',label:'Layer name',type:'text'},'layer',l.name)}<div class="section-title">CONTENT</div>${plugin.controls.map(c=>control(c,'props',l.props[c.key]??plugin.defaults?.[c.key])).join('')}${['chart','sparkline'].includes(l.type)?'<button id="useGroundHeight" class="wide">Use height above ground</button>':''}<div class="section-title spaced">POSITION & SIZE <span>% OF FRAME</span></div><div class="property-grid">${[{key:'x',label:'X position',min:0,max:99},{key:'y',label:'Y position',min:0,max:99},{key:'w',label:'Width',min:5,max:100},{key:'h',label:'Height',min:3,max:100}].map(c=>control({...c,type:'number',step:.1},'layer',Math.round(l[c.key]*1000)/10)).join('')}</div><div class="section-title spaced">APPEARANCE</div><div class="property-grid">${control({key:'color',label:'Accent color',type:'color'},'props',l.props.color)}${control({key:'background',label:'Background',type:'color'},'props',l.props.background)}</div>${control({key:'backgroundOpacity',label:'Background opacity (0 = transparent)',type:'number',min:0,max:1,step:.05},'layer',l.backgroundOpacity??1)}<label class="check-label"><input id="transparentBackground" type="checkbox" ${(l.backgroundOpacity??1)===0?'checked':''}>Transparent background</label>${control({key:'opacity',label:'Opacity',type:'number',min:0,max:1,step:.05},'layer',l.opacity)}<label class="check-label"><input id="layerVisible" type="checkbox" ${l.visible?'checked':''}>Visible in preview & export</label><div class="actions-row"><button id="moveBack">↓ Back</button><button id="moveFront">↑ Front</button></div><div class="actions-row"><button id="duplicate">Duplicate</button><button id="deleteLayer" class="danger">Delete</button></div>`;
   host.querySelectorAll('[data-prop]').forEach(input=>input.oninput=()=>{
     const target=input.dataset.group==='props'?l.props:l,key=input.dataset.prop;
     if(input.type==='number') {
@@ -63,6 +64,7 @@ function renderInspector() {
     if(key==='backgroundOpacity')$('transparentBackground').checked=l.backgroundOpacity===0;
     renderLayers();
   });
+  if($('useGroundHeight'))$('useGroundHeight').onclick=()=>{l.props.field='node:'+groundHeightNode().id;l.props.label='HEIGHT ABOVE GROUND';renderLayers();renderInspector();};
   $('transparentBackground').onchange=e=>{l.backgroundOpacity=e.target.checked?0:1;renderInspector();};
   $('layerVisible').onchange=e=>{l.visible=e.target.checked;renderLayers();};
   $('duplicate').onclick=()=>{const copy=structuredClone(l);copy.id=crypto.randomUUID();copy.name+=' copy';copy.x+=.025;copy.y+=.025;constrain(copy);state.layers.push(copy);state.selected=copy.id;renderLayers();renderInspector();};
@@ -79,7 +81,8 @@ function nodeInput(node, key) {
   return `<label>Input ${key.toUpperCase()}<select data-node-input="${key}">${options.map(o=>`<option value="${esc(o.value)}" ${source===o.value?'selected':''}>${esc(o.label)}</option>`).join('')}</select></label>${input.kind==='constant'?`<input aria-label="Constant ${key.toUpperCase()}" data-constant="${key}" type="number" step="any" value="${input.value}">`:''}`;
 }
 function renderNodes() {
-  $('nodeList').innerHTML=state.nodes.map(n=>`<div class="node-card" data-node-id="${esc(n.id)}"><div class="node-card-heading"><span>ƒ CALCULATION</span><output data-node-value="${esc(n.id)}">—</output></div><label>Node name<input data-node-name type="text" value="${esc(n.name)}"></label><label>Operation<select data-node-operation>${Object.entries(operations).map(([key,op])=>`<option value="${key}" ${n.operation===key?'selected':''}>${esc(op.label)}</option>`).join('')}</select></label>${nodeInput(n,'a')}${operations[n.operation].unary?'':nodeInput(n,'b')}${n.operation==='enum'?`<label>Value = text (one per line)<textarea data-enum-mapping rows="5" spellcheck="false">${esc(n.mapping??'')}</textarea></label><label>Text for unmapped values<input data-enum-fallback type="text" value="${esc(n.fallback??'Unknown')}"></label><p class="help">Enum inputs hold the last sample, even in linear interpolation mode. Display the output with a metric card.</p>`:''}<button class="wide" data-node-delete>Delete node</button></div>`).join('')||'<div class="help">No calculations yet. Try altitude − launch altitude, speed × 3.6, or acceleration magnitude.</div>';
+  $('nodeList').innerHTML=state.nodes.map(n=>n.builtin==='height-above-ground'?`<div class="node-card"><div class="node-card-heading"><span>INVISIBLE OUTPUT</span><output data-node-value="${esc(n.id)}">—</output></div><strong>Height above ground</strong><p class="help">${esc(n.a.value||'Choose altitude field')} − launch height. This calculation does not appear on the video. Select its output in any overlay.</p><button class="wide" data-ground-settings>Configure ground reference</button></div>`:`<div class="node-card" data-node-id="${esc(n.id)}"><div class="node-card-heading"><span>ƒ CALCULATION</span><output data-node-value="${esc(n.id)}">—</output></div><label>Node name<input data-node-name type="text" value="${esc(n.name)}"></label><label>Operation<select data-node-operation>${Object.entries(operations).map(([key,op])=>`<option value="${key}" ${n.operation===key?'selected':''}>${esc(op.label)}</option>`).join('')}</select></label>${nodeInput(n,'a')}${operations[n.operation].unary?'':nodeInput(n,'b')}${n.operation==='enum'?`<label>Value = text (one per line)<textarea data-enum-mapping rows="5" spellcheck="false">${esc(n.mapping??'')}</textarea></label><label>Text for unmapped values<input data-enum-fallback type="text" value="${esc(n.fallback??'Unknown')}"></label><p class="help">Enum inputs hold the last sample, even in linear interpolation mode. Display the output with a metric card.</p>`:''}<button class="wide" data-node-delete>Delete node</button></div>`).join('')||'<div class="help">No calculations yet. Try altitude − launch altitude, speed × 3.6, or acceleration magnitude.</div>';
+  $('nodeList').querySelectorAll('[data-ground-settings]').forEach(button=>button.onclick=()=>setTab('sync'));
   for(const card of $('nodeList').querySelectorAll('[data-node-id]')){
     const node=state.nodes.find(n=>n.id===card.dataset.nodeId);
     const update=change=>{const previous=structuredClone(node);change();try{validateNodes(state.nodes);}catch(error){Object.assign(node,previous);notice(error.message,true);}renderNodes();renderLayers();renderInspector();};
@@ -96,6 +99,7 @@ function addNode() {state.nodes.push({id:crypto.randomUUID(),name:`Calculation $
 $('addNode').onclick=addNode;$('addNodeBottom').onclick=addNode;
 function addLayer(type, props={}) {
   const p=registry.get(type);const l={id:crypto.randomUUID(),type,name:p.label,x:.06,y:.08+(state.layers.length%5)*.15,w:.42,h:.115,opacity:1,backgroundOpacity:1,visible:true,props:{color:'#b9ef63',background:'#101c22',...p.defaults,...props}};
+  if(type==='chart'&&!Object.hasOwn(props,'field')){l.props.field='node:'+groundHeightNode().id;l.props.label='HEIGHT ABOVE GROUND';}
   if(l.props.field&&!fieldNames().includes(l.props.field))l.props.field=fieldNames()[0]||l.props.field;
   if(type==='text'){l.w=.7;l.h=.06;} if(type==='sparkline'){l.w=.6;l.h=.14;} if(type==='chart'){l.w=.85;l.h=.25;}
   constrain(l);state.layers.push(l);state.selected=l.id;renderLayers();renderInspector();$('addDialog').close();setTab('element');return l;
@@ -131,12 +135,13 @@ function updateDataUI() {
   $('dataClip').textContent=state.csvName;$('dataSummary').textContent=`Data range: 0 – ${state.series.duration.toFixed(3)} s. Values outside this range show —. Sparse fields hold their last value. Text fields always use hold mode. Use hold mode for discrete status channels.`;
   const fields=rawFields().filter(f=>state.series.fields[f].some(p=>typeof p.v==='number'));
   if(!fields.includes(state.launchField))state.launchField=fields.find(f=>/height|altitude/i.test(f))||fields[0]||'';
+  groundHeightNode();if(!$('nodesPanel').hidden)renderNodes();
   $('launchField').innerHTML=fields.map(f=>`<option ${f===state.launchField?'selected':''}>${esc(f)}</option>`).join('');updateLaunchUI();
 }
 function updateLaunchUI() {$('launchHeight').value=state.launchHeight;$('launchReadout').textContent=`Launch reference: ${state.launchHeight.toFixed(3)} · ${state.launchField||'choose altitude field'}`;}
 $('launchHeight').oninput=e=>{if(Number.isFinite(e.target.valueAsNumber)){state.launchHeight=e.target.valueAsNumber;$('launchReadout').textContent=`Launch reference: ${state.launchHeight.toFixed(3)}`;}};
-$('launchField').onchange=e=>{state.launchField=e.target.value;updateLaunchUI();};
-$('captureLaunch').onclick=action(()=>{const time=syncTime();if(!state.series||time<0||time>state.series.duration)throw new Error('Move the playhead inside the CSV data range first.');const value=sample(state.series.fields[state.launchField],time,state.interpolation==='linear');if(typeof value!=='number')throw new Error('There is no numeric altitude sample here. Choose an altitude field and a later timestamp.');state.launchHeight=value;updateLaunchUI();notice(`Launch height captured: ${value.toFixed(3)}. Choose Height above launch on an altitude overlay.`);});
+$('launchField').onchange=e=>{state.launchField=e.target.value;groundHeightNode();updateLaunchUI();renderLayers();renderInspector();if(!$('nodesPanel').hidden)renderNodes();};
+$('captureLaunch').onclick=action(()=>{const time=syncTime();if(!state.series||time<0||time>state.series.duration)throw new Error('Move the playhead inside the CSV data range first.');const value=sample(state.series.fields[state.launchField],time,state.interpolation==='linear');if(typeof value!=='number')throw new Error('There is no numeric altitude sample here. Choose an altitude field and a later timestamp.');state.launchHeight=value;updateLaunchUI();notice(`Launch height captured: ${value.toFixed(3)}. Use the Height above ground node as an overlay source.`);});
 function updateSyncUI() {$('videoAnchor').value=state.sync.videoAnchor;$('dataAnchor').value=state.sync.dataAnchor;$('dataRate').value=state.sync.rate;}
 for(const [id,key] of [['videoAnchor','videoAnchor'],['dataAnchor','dataAnchor'],['dataRate','rate']]) $(id).oninput=()=>{const value=$(id).valueAsNumber;if(Number.isFinite(value)&&(key!=='rate'||value>0))state.sync[key]=value;};
 $('usePlayhead').onclick=()=>{state.sync.videoAnchor=video.currentTime;updateSyncUI();};
@@ -169,7 +174,7 @@ function draw(source=video,target=canvas) {
     const x=l.x*w,y=l.y*h,width=l.w*w,height=l.h*h;
     ctx.save();ctx.translate(x,y);ctx.globalAlpha=l.opacity;
     ctx.beginPath();ctx.roundRect(0,0,width,height,Math.min(width,height)*.07);fillOverlayBackground(ctx,l);ctx.clip();
-    try {plugin.render(ctx,{width,height,props:l.props,time,videoTime:source.currentTime,series:inRange?state.series:null,value:referenceValue(resolve(l.props.field,time),l.props.valueMode,state.launchHeight),launchHeight:state.launchHeight,sample:(field,t=time)=>resolve(field,t),getChartRange});}
+    try {plugin.render(ctx,{width,height,props:l.props,time,videoTime:source.currentTime,series:inRange?state.series:null,value:resolve(l.props.field,time),launchHeight:state.launchHeight,sample:(field,t=time)=>resolve(field,t),getChartRange});}
     catch(error){if(!paintErrors.has(l.type)){paintErrors.add(l.type);notice(`Plugin ${l.type}: ${error.message}`,true);}}
     ctx.restore();
     if(state.guides&&!exporting&&l.id===state.selected){ctx.save();ctx.strokeStyle='#b9ef63';ctx.lineWidth=Math.max(1,w/600);ctx.setLineDash([5,4]);ctx.strokeRect(x,y,width,height);ctx.setLineDash([]);for(const [a,b] of [[x,y],[x+width,y],[x,y+height],[x+width,y+height]]){ctx.fillStyle='#b9ef63';ctx.fillRect(a-3,b-3,6,6);}ctx.restore();}
@@ -209,6 +214,7 @@ $('projectFile').onchange=action(async e=>{
   if(p.video?.url){await loadVideo(p.video.url,p.video.name);$('videoSelect').value=p.video.url;}else {video.pause();video.removeAttribute('src');video.load();state.videoURL='';state.videoSources=null;state.videoName=p.video?.name||'';canvas.classList.remove('loaded');$('emptyState').hidden=false;$('videoMeta').textContent=`Reimport ${state.videoName||'a video'}`;}
   state.nodes=p.nodes||[];state.layers=p.layers;state.sync=p.sync;state.launchHeight=p.launchHeight??0;state.launchField=p.launchField||'baro_height';updateLaunchUI();state.timeColumn=p.timeColumn;state.timeUnit=p.timeUnit;state.interpolation=p.interpolation==='hold'?'hold':'linear';
   if(state.csv){state.series=buildSeries(state.csv,state.timeColumn,state.timeUnit);updateDataUI();state.pendingMapping=null;}
+  migrateHeightReferences(state.nodes,state.layers,state.launchField);validateNodes(state.nodes);if(!$('nodesPanel').hidden)renderNodes();
   state.selected=state.layers[0]?.id;updateSyncUI();renderLayers();renderInspector();notice('Project opened'+(!p.video?.url||!p.csv?.url?' · reattach imported media to continue.':'.'));
 });
 
@@ -268,6 +274,7 @@ $('export').onclick=action(async()=>{
 });
 
 async function init() {
+  groundHeightNode();
   const response=await fetch('/api/media');if(!response.ok)throw new Error('Could not list workspace media.');media=await response.json();
   for(const m of media){const target=/\.csv$/i.test(m.name)?$('csvSelect'):$('videoSelect');const option=document.createElement('option');option.value=m.url;option.textContent=m.name;target.append(option);}
   if(!media.length)$('demo').hidden=true;renderLayers();renderInspector();

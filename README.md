@@ -58,13 +58,15 @@ For the included `DEMO4_fast.mp4`, use rate `1`. For `DEMO4_slowmo.mp4`, start w
 
 ## Launch height
 
-In **Data & sync → Launch height**, choose a numeric altitude field and either enter launch altitude or capture it at the playhead. Use matching units and altitude references. In a metric or gauge, choose **Value reference → Height above launch**:
+In **Data & sync → Launch height**, choose a numeric altitude field and either enter launch altitude or capture it at the playhead. Use matching units and altitude references. The built-in **Height above ground** node subtracts that launch-site ground reference from the configured altitude field:
 
 ```text
 height above launch = selected field − launch height
 ```
 
-This supports both barometric and GPS altitude, including negative heights below the launch reference. For calculations, the launch height is also available as a live project parameter.
+The node is calculation-only and does not create a visible video element. Its output appears as **ƒ Height above ground** in every overlay source selector and can feed other calculation nodes. New scrolling charts use it by default; existing graphs have a **Use height above ground** button. Set the graph unit to match your altitude data. Changing the altitude field or launch height updates the shared output and the graph range.
+
+This supports both barometric and GPS altitude, including negative heights below the launch-site ground reference. The calculation uses this fixed ground reference, not a terrain map. The separate per-overlay height-reference control has been removed. Older projects migrate those settings to calculation nodes, preserving each overlay’s original altitude source and displayed values. The launch height also remains available as a live parameter for custom calculations.
 
 ## Calculation nodes
 
@@ -92,7 +94,7 @@ Add a node, select **Enum → text**, and choose the state field as **Input A**.
 3 = Landed
 ```
 
-Set **Text for unmapped values** to a fallback such as `Unknown`. Select the node output in a metric card, use **Raw CSV value** as its value reference, and clear its unit to display the state text. String keys are also supported. Numeric keys such as `1` and `1.0` are treated as the same value; duplicate mappings are rejected. A missing input stays unavailable (`—`), and an empty mapped label is allowed.
+Set **Text for unmapped values** to a fallback such as `Unknown`. Select the node output in a metric card, clear its unit to display the state text. String keys are also supported. Numeric keys such as `1` and `1.0` are treated as the same value; duplicate mappings are rejected. A missing input stays unavailable (`—`), and an empty mapped label is allowed.
 
 Enum nodes hold the last CSV sample even when the project uses linear interpolation, including through intermediate calculation nodes. Other numeric overlays keep their configured interpolation. Mapping text and fallback labels are saved with the node graph. Enum outputs can feed another enum node; numeric arithmetic does not accept their text output.
 
@@ -136,7 +138,7 @@ Load it using **Add overlay → Load overlay plugin (.js)**. Try [the included c
 
 `controls` supports `field`, `text`, `number`, `color`, and `select`. Select controls supply `options: [{value: 'x', label: 'X'}]`. Number controls accept `min`, `max`, and `step`. Field selectors include CSV channels and calculation outputs.
 
-The host supplies position, dimensions, visibility, opacity, background, and accent color controls. Each renderer receives a translated, clipped Canvas 2D context and local pixel dimensions. `value` is the selected field or calculation output, with any configured launch reference applied. `sample(source, csvTime)` returns a raw channel or calculation at a specific time; calculated source IDs use `node:<id>`. `series` exposes the raw indexed telemetry while the playhead is inside the data range. All drawing should be synchronous. The same renderer runs in preview and export. Render errors are reported and isolated from other overlays.
+The host supplies position, dimensions, visibility, opacity, background, and accent color controls. Each renderer receives a translated, clipped Canvas 2D context and local pixel dimensions. `value` is the selected field or calculation output. Select the Height above ground node when a relative altitude is needed. `sample(source, csvTime)` returns a raw channel or calculation at a specific time; calculated source IDs use `node:<id>`. `series` exposes the raw indexed telemetry while the playhead is inside the data range. All drawing should be synchronous. The same renderer runs in preview and export. Render errors are reported and isolated from other overlays.
 
 ## Verification
 
