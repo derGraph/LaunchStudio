@@ -38,3 +38,24 @@ test('eight seconds of slow-motion video advance mission time by one second',()=
   assert.equal(evaluate('parameter:missionTime',dataTime(18,sync)),1);
   assert.equal(evaluate('parameter:missionTime',dataTime(2,sync)),-1);
 });
+
+test('explicit mission T0 uses video seconds and retains sync scaling in nodes and charts',()=>{
+  for(const rate of [.125,1,2]){
+    const sync={videoAnchor:10,dataAnchor:30,rate,missionT0:18};
+    const evaluate=createEvaluator([elapsed],()=>null,{sync});
+    for(const videoTime of [0,10,18,26]){
+      const time=dataTime(videoTime,sync),expected=(videoTime-18)*rate;
+      assert.equal(evaluate('parameter:missionTime',time),expected);
+      assert.equal(evaluate('node:elapsed',time),expected+1);
+    }
+    const range=createChartRangeProvider({duration:80,fields:{}},[],evaluate);
+    assert.deepEqual(range('parameter:missionTime'),{min:-30-8*rate,max:50-8*rate});
+  }
+});
+test('explicit zero T0 is preserved and clearing T0 restores the video anchor',()=>{
+  const sync={videoAnchor:10,dataAnchor:30,rate:.5,missionT0:0};
+  const evaluate=createEvaluator([],()=>null,{sync});
+  assert.equal(evaluate('parameter:missionTime',dataTime(10,sync)),5);
+  delete sync.missionT0;
+  assert.equal(evaluate('parameter:missionTime',dataTime(10,sync)),0);
+});

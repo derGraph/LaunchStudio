@@ -97,10 +97,10 @@ Use rate `1` for real-time footage. For footage stretched to eight times its rea
 **Mission time (s)** is available as an overlay source and a calculation input:
 
 ```text
-Mission time = (video time − video anchor) × rate
+Mission time = (video time − T₀) × rate
 ```
 
-It is zero at the video anchor, negative before it, and follows slow-motion scaling. The CSV anchor does not offset mission time. At rate `0.125`, eight video seconds advance mission time by one second.
+Set **Mission T₀ (video seconds)** in **Data & sync**, or use **Set T₀ to current playhead**. Leave it blank to follow the video anchor (the default). Mission time is zero at T₀, negative before it, and follows slow-motion scaling. The CSV anchor does not offset mission time. At rate `0.125`, eight video seconds advance mission time by one second.
 
 The preview's playback-speed selector changes how quickly you watch the sequence; it does not change the saved synchronization mapping.
 

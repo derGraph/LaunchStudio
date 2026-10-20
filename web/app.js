@@ -171,8 +171,10 @@ function updateLaunchUI() {$('launchHeight').value=state.launchHeight;$('launchR
 $('launchHeight').oninput=e=>{if(Number.isFinite(e.target.valueAsNumber)){state.launchHeight=e.target.valueAsNumber;$('launchReadout').textContent=`Launch reference: ${state.launchHeight.toFixed(3)}`;}};
 $('launchField').onchange=e=>{state.launchField=e.target.value;groundHeightNode();updateLaunchUI();renderLayers();renderInspector();if(!$('nodesPanel').hidden)renderNodes();};
 $('captureLaunch').onclick=action(()=>{const time=syncTime();if(!state.series||time<0||time>state.series.duration)throw new Error('Move the playhead inside the CSV data range first.');const value=sample(state.series.fields[state.launchField],time,state.interpolation==='linear');if(typeof value!=='number')throw new Error('There is no numeric altitude sample here. Choose an altitude field and a later timestamp.');state.launchHeight=value;updateLaunchUI();notice(`Launch height captured: ${value.toFixed(3)}. Use the Height above ground node as an overlay source.`);});
-function updateSyncUI() {$('videoAnchor').value=state.sync.videoAnchor;$('dataAnchor').value=state.sync.dataAnchor;$('dataRate').value=state.sync.rate;}
+function updateSyncUI() {$('videoAnchor').value=state.sync.videoAnchor;$('dataAnchor').value=state.sync.dataAnchor;$('dataRate').value=state.sync.rate;$('missionT0').value=state.sync.missionT0??'';}
 for(const [id,key] of [['videoAnchor','videoAnchor'],['dataAnchor','dataAnchor'],['dataRate','rate']]) $(id).oninput=()=>{const value=$(id).valueAsNumber;if(Number.isFinite(value)&&(key!=='rate'||value>0))state.sync[key]=value;};
+$('missionT0').oninput=()=>{const input=$('missionT0');if(input.value==='')delete state.sync.missionT0;else if(Number.isFinite(input.valueAsNumber))state.sync.missionT0=input.valueAsNumber;};
+$('missionT0Playhead').onclick=()=>{state.sync.missionT0=video.currentTime;updateSyncUI();};
 $('usePlayhead').onclick=()=>{state.sync.videoAnchor=video.currentTime;updateSyncUI();};
 $('realtime').onclick=()=>{state.sync.rate=1;updateSyncUI();};$('slowmo').onclick=()=>{state.sync.rate=.125;updateSyncUI();};
 for(const id of ['timeColumn','timeUnit']) $(id).onchange=action(()=>{if(!state.csv)return;const series=buildSeries(state.csv,$('timeColumn').value,$('timeUnit').value);state.series=series;state.timeColumn=$('timeColumn').value;state.timeUnit=$('timeUnit').value;updateDataUI();renderInspector();});
@@ -237,6 +239,7 @@ $('loadProject').onclick=()=>$('projectFile').click();
 function validateProject(p,local=false) {
   validateNodes(p.nodes||[]);
   if(p.version!==1||!Array.isArray(p.layers)||p.layers.length>200||!p.sync||!['videoAnchor','dataAnchor','rate'].every(k=>Number.isFinite(p.sync[k]))||p.sync.rate<=0)throw new Error('Invalid or unsupported project file.');
+  if(p.sync.missionT0!=null&&!Number.isFinite(p.sync.missionT0))throw new Error('Invalid mission T₀.');
   migrateLegacyOverlays(p.layers);
   if(p.launchHeight!=null&&!Number.isFinite(p.launchHeight))throw new Error('Invalid launch height.');
   for(const l of p.layers){if(!local&&!registry.has(l.type))throw new Error(`Load the "${l.type}" plugin before opening this project.`);if(!l.props||typeof l.props!=='object'||typeof l.name!=='string'||typeof l.id!=='string'||!['x','y','w','h','opacity'].every(k=>Number.isFinite(l[k])))throw new Error('Invalid overlay in project.');if(l.backgroundOpacity!=null&&!Number.isFinite(l.backgroundOpacity))throw new Error('Invalid background opacity.');l.backgroundOpacity=Math.max(0,Math.min(1,l.backgroundOpacity??1));constrain(l);l.opacity=Math.max(0,Math.min(1,l.opacity));for(const key of ['color','background'])if(!/^#[0-9a-f]{6}$/i.test(l.props[key]))throw new Error('Invalid overlay color.');}

@@ -6,7 +6,7 @@ function memoryStorage() {
   const values=new Map();let writes=0;
   return {getItem:key=>values.get(key)??null,setItem(key,value){values.set(key,value);writes++;},writes:()=>writes};
 }
-const project=()=>({version:1,layers:[{id:'metric',type:'metric',x:.2,props:{field:'parameter:missionTime'}}],nodes:[{id:'clock',operation:'add',a:{kind:'parameter',value:'missionTime'},b:{kind:'constant',value:1}}],sync:{videoAnchor:8,dataAnchor:30,rate:.125},launchHeight:123,timeColumn:'timestamp',timeUnit:'us',browser:{time:42,selected:'metric',assets:{video:{kind:'video',id:'unique-asset',name:'flight.mp4'}},plugins:[]}});
+const project=()=>({version:1,layers:[{id:'metric',type:'metric',x:.2,props:{field:'parameter:missionTime'}}],nodes:[{id:'clock',operation:'add',a:{kind:'parameter',value:'missionTime'},b:{kind:'constant',value:1}}],sync:{videoAnchor:8,dataAnchor:30,rate:.125,missionT0:12},launchHeight:123,timeColumn:'timestamp',timeUnit:'us',browser:{time:42,selected:'metric',assets:{video:{kind:'video',id:'unique-asset',name:'flight.mp4'}},plugins:[]}});
 
 test('a fresh session restores settings, node inputs, sync and imported asset references',()=>{
   const storage=memoryStorage(),first=createProjectStorage(storage);
