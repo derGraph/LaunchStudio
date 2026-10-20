@@ -40,11 +40,10 @@ registerOverlay({type:'gauge',label:'Progress gauge',description:'A value within
   const ratio = value == null || p.max <= p.min ? 0 : Math.max(0,Math.min(1,(Number(value)-p.min)/(p.max-p.min)));
   ctx.fillStyle=p.color; ctx.fillRect(w*.08,h*.77,w*.84*ratio,h*.06);
 }});
-registerOverlay({type:'sparkline',label:'Signal trace',description:'A scrolling chart of a CSV field or calculation',defaults:{field:'acc_y',label:'ACCELERATION',window:5},controls:[field,label,{key:'window',label:'History (seconds)',type:'number',min:.1,max:3600,step:.1}],render(ctx,{width:w,height:h,props:p,time,sample}) {
-  ctx.fillStyle=p.color; ctx.font=`600 ${h*.14}px system-ui`; ctx.fillText(p.label.toUpperCase(),w*.07,h*.23);
-  const span=Math.max(.1,p.window),visible=[];let min=Infinity,max=-Infinity;
-  for(let i=0;i<=180;i++){const t=time-span+span*i/180,v=sample(p.field,t);visible.push({t,v});if(typeof v==='number'){min=Math.min(min,v);max=Math.max(max,v);}}
-  if(!Number.isFinite(min))return;
-  const range=max-min||1;ctx.strokeStyle=p.color;ctx.lineWidth=2;ctx.beginPath();let connected=false;
-  for(const a of visible){if(typeof a.v!=='number'){connected=false;continue;}const x=w*(.07+.86*(a.t-time+span)/span),y=h*(.84-.47*(a.v-min)/range);if(connected)ctx.lineTo(x,y);else ctx.moveTo(x,y);connected=true;}ctx.stroke();
-}});
+// Keep saved signal-trace layers compatible while using the same axes and playhead.
+registerOverlay({
+  type:'sparkline',label:'Signal trace',description:'A scrolling signal with a zero baseline and centered current-time line',
+  defaults:{...registry.get('chart').defaults,field:'acc_y',label:'ACCELERATION',unit:'',window:5},
+  controls:registry.get('chart').controls,
+  render:renderChart,
+});
