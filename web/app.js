@@ -4,6 +4,7 @@ import {operations, validateNodes, createEvaluator, parseEnumMappings, ensureGro
 import {fillOverlayBackground} from './rendering.js';
 import {startVideoRenderer, cacheSamples} from './playback.js';
 import {renderFrames} from './export-pipeline.js';
+import {createProjectStorage,storeAsset,loadAsset} from './project-storage.js';
 import {createChartRangeProvider} from './chart.js';
 import {resolveVideoSources, previewSize} from './media.js';
 
@@ -11,6 +12,26 @@ const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('preview'), ctx = canvas.getContext('2d');
 const state = {nodes:[],layers:[], selected:null, csv:null, series:null, csvName:'', videoName:'', videoURL:'', csvURL:'', sync:{videoAnchor:0,dataAnchor:0,rate:1}, launchHeight:0, launchField:'baro_height', guides:true, timeColumn:'', timeUnit:'us', interpolation:'linear', pendingMapping:null};
 let cancelExport=false;
+let projectStorage,autosaveReady=false,activeActions=0,browserAssets={},storedPlugins=[];
+function projectSnapshot() {
+  return {version:1,video:{name:state.videoName,url:state.videoURL},csv:{name:state.csvName,url:state.csvURL},sync:state.sync,timeColumn:state.timeColumn,timeUnit:state.timeUnit,interpolation:state.interpolation,launchHeight:state.launchHeight,launchField:state.launchField,nodes:state.nodes,layers:state.layers};
+}
+function autosave() {
+  if(!autosaveReady||activeActions||exporting)return;
+  try{
+    projectStorage.save({...projectSnapshot(),browser:{assets:browserAssets,plugins:storedPlugins,selected:state.selected,guides:state.guides,time:video.currentTime,playback:video.playbackRate,muted:video.muted}});
+    if($('autosaveStatus').textContent!=='Saved in browser')$('autosaveStatus').textContent='Saved in browser';
+  }catch(error){$('autosaveStatus').textContent='Autosave unavailable';$('autosaveStatus').title=error.message;}
+}
+async function retainAsset(kind,file) {
+  delete browserAssets[kind];
+  try{browserAssets[kind]=await storeAsset(kind,file);}
+  catch(error){notice(`Project settings will autosave, but ${file.name} could not be stored. Reimport it after refreshing. ${error.message}`,true);}
+}
+for(const event of ['input','change','click','pointerup','keyup'])document.addEventListener(event,()=>queueMicrotask(autosave));
+window.addEventListener('pagehide',autosave);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)autosave();});
+setInterval(autosave,1000);
 let evaluationSeries,evaluationKey,evaluationResolve,chartRangeProvider,chartSample,evaluationRevision=0;
 function evaluator() {
   const key=JSON.stringify([state.nodes,state.launchHeight,state.interpolation,state.sync]);
@@ -29,7 +50,7 @@ const icons = {metric:'▤', text:'T', gauge:'◒', sparkline:'⌁'};
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const timecode = t => {t=Number.isFinite(t)?Math.max(0,t):0;return `${String(Math.floor(t/60)).padStart(2,'0')}:${(t%60).toFixed(3).padStart(6,'0')}`;};
 function notice(text, error=false) { $('toast').textContent=text; $('toast').style.background=error?'#f0c0b5':'#e3eddd'; $('toast').classList.add('show'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>$('toast').classList.remove('show'),5000); $('status').textContent=text; }
-function action(fn) {return async (...args)=>{try {await fn(...args);} catch(error){console.error(error);notice(error.message,true);}};}
+function action(fn) {return async (...args)=>{activeActions++;if(autosaveReady)$('autosaveStatus').textContent='Saving…';try {await fn(...args);} catch(error){console.error(error);notice(error.message,true);}finally{activeActions--;autosave();}};}
 function groundHeightNode() {return ensureGroundHeightNode(state.nodes,state.launchField);}
 function selected() {return state.layers.find(x=>x.id===state.selected);}
 function rawFields() {return Object.keys(state.series?.fields||{}).filter(f=>state.series.fields[f].length);}
@@ -58,6 +79,7 @@ function renderInspector() {
   const l=selected(), host=$('inspector');$('inspectorEmpty').hidden=!!l;
   if(!l){host.innerHTML='';return;}
   const plugin=registry.get(l.type);
+  if(!plugin){host.innerHTML=`<p class="help">Reload the ${esc(l.type)} plugin to edit this overlay. Its settings have been preserved.</p>`;return;}
   host.innerHTML=`<div class="property-heading"><span class="layer-symbol">${icons[l.type]||'◇'}</span><div><strong>${esc(plugin.label)}</strong><small>OVERLAY ELEMENT</small></div></div>${control({key:'name',label:'Layer name',type:'text'},'layer',l.name)}<div class="section-title">CONTENT</div>${plugin.controls.map(c=>control(c,'props',l.props[c.key]??plugin.defaults?.[c.key])).join('')}${l.type==='sparkline'?'<button id="useGroundHeight" class="wide">Use height above ground</button>':''}<div class="section-title spaced">POSITION & SIZE <span>% OF FRAME</span></div><div class="property-grid">${[{key:'x',label:'X position',min:0,max:99},{key:'y',label:'Y position',min:0,max:99},{key:'w',label:'Width',min:5,max:100},{key:'h',label:'Height',min:3,max:100}].map(c=>control({...c,type:'number',step:.1},'layer',Math.round(l[c.key]*1000)/10)).join('')}</div><div class="section-title spaced">APPEARANCE</div><div class="property-grid">${control({key:'color',label:'Accent color',type:'color'},'props',l.props.color)}${control({key:'background',label:'Background',type:'color'},'props',l.props.background)}</div>${control({key:'backgroundOpacity',label:'Background opacity (0 = transparent)',type:'number',min:0,max:1,step:.05},'layer',l.backgroundOpacity??1)}<label class="check-label"><input id="transparentBackground" type="checkbox" ${(l.backgroundOpacity??1)===0?'checked':''}>Transparent background</label>${control({key:'opacity',label:'Opacity',type:'number',min:0,max:1,step:.05},'layer',l.opacity)}<label class="check-label"><input id="layerVisible" type="checkbox" ${l.visible?'checked':''}>Visible in preview & export</label><div class="actions-row"><button id="moveBack">↓ Back</button><button id="moveFront">↑ Front</button></div><div class="actions-row"><button id="duplicate">Duplicate</button><button id="deleteLayer" class="danger">Delete</button></div>`;
   host.querySelectorAll('[data-prop]').forEach(input=>input.oninput=()=>{
     const target=input.dataset.group==='props'?l.props:l,key=input.dataset.prop;
@@ -111,7 +133,7 @@ function addLayer(type, props={}) {
 }
 function showAdd() {$('pluginChoices').innerHTML=[...registry.values()].map(p=>`<button class="plugin-choice" data-type="${esc(p.type)}"><strong>${icons[p.type]||'◇'} &nbsp; ${esc(p.label)}</strong><small>${esc(p.description||'Custom overlay element')}</small></button>`).join('');$('pluginChoices').querySelectorAll('button').forEach(b=>b.onclick=()=>addLayer(b.dataset.type));if(!$('addDialog').open)$('addDialog').showModal();}
 $('addLayer').onclick=showAdd;$('addLayerBottom').onclick=showAdd;$('closeDialog').onclick=()=>$('addDialog').close();
-$('pluginFile').onchange=action(async e=>{const file=e.target.files[0];if(!file)return;const url=URL.createObjectURL(new Blob([await file.text()],{type:'text/javascript'}));try {const module=await import(url);registerOverlay(module.default);pluginURLs.push(url);showAdd();notice(`Loaded ${module.default.label}`);}catch(err){URL.revokeObjectURL(url);throw err;}finally{e.target.value='';}});
+$('pluginFile').onchange=action(async e=>{const file=e.target.files[0];if(!file)return;const source=await file.text();const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));try {const module=await import(url);registerOverlay(module.default);storedPlugins=storedPlugins.filter(p=>p.type!==module.default.type);storedPlugins.push({type:module.default.type,source});pluginURLs.push(url);renderInspector();showAdd();notice(`Loaded ${module.default.label}`);}catch(err){URL.revokeObjectURL(url);throw err;}finally{e.target.value='';}});
 
 async function loadVideo(url,name) {
   const generation=++videoGeneration;
@@ -153,10 +175,10 @@ $('usePlayhead').onclick=()=>{state.sync.videoAnchor=video.currentTime;updateSyn
 $('realtime').onclick=()=>{state.sync.rate=1;updateSyncUI();};$('slowmo').onclick=()=>{state.sync.rate=.125;updateSyncUI();};
 for(const id of ['timeColumn','timeUnit']) $(id).onchange=action(()=>{if(!state.csv)return;const series=buildSeries(state.csv,$('timeColumn').value,$('timeUnit').value);state.series=series;state.timeColumn=$('timeColumn').value;state.timeUnit=$('timeUnit').value;updateDataUI();renderInspector();});
 $('interpolation').onchange=e=>state.interpolation=e.target.value;
-$('videoFile').onchange=action(async e=>{const f=e.target.files[0];if(!f)return;const previous=videoObjectURL;videoObjectURL=URL.createObjectURL(f);try{await loadVideo(videoObjectURL,f.name);}finally{if(previous)URL.revokeObjectURL(previous);e.target.value='';}$('videoSelect').value='';});
-$('csvFile').onchange=action(async e=>{const f=e.target.files[0];if(f)await loadCSV(await f.text(),f.name);e.target.value='';$('csvSelect').value='';});
-$('videoSelect').onchange=action(async e=>{if(!e.target.value)return;await loadVideo(e.target.value,e.target.selectedOptions[0].textContent);});
-$('csvSelect').onchange=action(async e=>{if(!e.target.value)return;const response=await fetch(e.target.value);if(!response.ok)throw new Error('Could not read CSV.');await loadCSV(await response.text(),e.target.selectedOptions[0].textContent,e.target.value);});
+$('videoFile').onchange=action(async e=>{const f=e.target.files[0];if(!f)return;const previous=videoObjectURL;videoObjectURL=URL.createObjectURL(f);try{await loadVideo(videoObjectURL,f.name);await retainAsset('video',f);}finally{if(previous)URL.revokeObjectURL(previous);e.target.value='';}$('videoSelect').value='';});
+$('csvFile').onchange=action(async e=>{const f=e.target.files[0];if(f){await loadCSV(await f.text(),f.name);await retainAsset('csv',f);}e.target.value='';$('csvSelect').value='';});
+$('videoSelect').onchange=action(async e=>{if(!e.target.value)return;await loadVideo(e.target.value,e.target.selectedOptions[0].textContent);delete browserAssets.video;});
+$('csvSelect').onchange=action(async e=>{if(!e.target.value)return;const response=await fetch(e.target.value);if(!response.ok)throw new Error('Could not read CSV.');await loadCSV(await response.text(),e.target.selectedOptions[0].textContent,e.target.value);delete browserAssets.csv;});
 $('demo').onclick=action(async()=>{
   $('demo').disabled=true;
   try {
@@ -210,28 +232,54 @@ canvas.onpointerdown=e=>{if(exporting)return;const p=pointer(e),l=[...state.laye
 canvas.onpointermove=e=>{if(!dragging)return;const p=pointer(e),l=state.layers.find(l=>l.id===dragging.id);l.x=p.x-dragging.dx;l.y=p.y-dragging.dy;constrain(l);for(const k of ['x','y']){const input=$(`prop-layer-${k}`);if(input)input.value=(l[k]*100).toFixed(1);}};
 canvas.onpointerup=canvas.onpointercancel=()=>dragging=null;
 
-$('saveProject').onclick=()=>{const invalid=$('nodeList').querySelector('textarea:invalid');if(invalid){invalid.reportValidity();notice('Fix enum mappings before saving.',true);return;}const project={version:1,video:{name:state.videoName,url:state.videoURL},csv:{name:state.csvName,url:state.csvURL},sync:state.sync,timeColumn:state.timeColumn,timeUnit:state.timeUnit,interpolation:state.interpolation,launchHeight:state.launchHeight,launchField:state.launchField,nodes:state.nodes,layers:state.layers};download(new Blob([JSON.stringify(project,null,2)],{type:'application/json'}),'flight.telemetry.json');notice('Project saved. Imported files and plugin code must be reattached when reopening.');};
+$('saveProject').onclick=()=>{const invalid=$('nodeList').querySelector('textarea:invalid');if(invalid){invalid.reportValidity();notice('Fix enum mappings before saving.',true);return;}const project=projectSnapshot();download(new Blob([JSON.stringify(project,null,2)],{type:'application/json'}),'flight.telemetry.json');notice('Project saved. Imported files and plugin code must be reattached when reopening.');};
 $('loadProject').onclick=()=>$('projectFile').click();
-function validateProject(p) {
+function validateProject(p,local=false) {
   validateNodes(p.nodes||[]);
   if(p.version!==1||!Array.isArray(p.layers)||p.layers.length>200||!p.sync||!['videoAnchor','dataAnchor','rate'].every(k=>Number.isFinite(p.sync[k]))||p.sync.rate<=0)throw new Error('Invalid or unsupported project file.');
   migrateLegacyOverlays(p.layers);
   if(p.launchHeight!=null&&!Number.isFinite(p.launchHeight))throw new Error('Invalid launch height.');
-  for(const l of p.layers){if(!registry.has(l.type))throw new Error(`Load the "${l.type}" plugin before opening this project.`);if(!l.props||typeof l.props!=='object'||typeof l.name!=='string'||typeof l.id!=='string'||!['x','y','w','h','opacity'].every(k=>Number.isFinite(l[k])))throw new Error('Invalid overlay in project.');if(l.backgroundOpacity!=null&&!Number.isFinite(l.backgroundOpacity))throw new Error('Invalid background opacity.');l.backgroundOpacity=Math.max(0,Math.min(1,l.backgroundOpacity??1));constrain(l);l.opacity=Math.max(0,Math.min(1,l.opacity));for(const key of ['color','background'])if(!/^#[0-9a-f]{6}$/i.test(l.props[key]))throw new Error('Invalid overlay color.');}
+  for(const l of p.layers){if(!local&&!registry.has(l.type))throw new Error(`Load the "${l.type}" plugin before opening this project.`);if(!l.props||typeof l.props!=='object'||typeof l.name!=='string'||typeof l.id!=='string'||!['x','y','w','h','opacity'].every(k=>Number.isFinite(l[k])))throw new Error('Invalid overlay in project.');if(l.backgroundOpacity!=null&&!Number.isFinite(l.backgroundOpacity))throw new Error('Invalid background opacity.');l.backgroundOpacity=Math.max(0,Math.min(1,l.backgroundOpacity??1));constrain(l);l.opacity=Math.max(0,Math.min(1,l.opacity));for(const key of ['color','background'])if(!/^#[0-9a-f]{6}$/i.test(l.props[key]))throw new Error('Invalid overlay color.');}
   if(new Set(p.layers.map(l=>l.id)).size!==p.layers.length)throw new Error('Duplicate layer identifiers.');
-  for(const item of [p.video,p.csv])if(item?.url&&!media.some(m=>m.url===item.url))throw new Error('Project references media that is not in this workspace. Import the files first or restore them to the project folder.');
+  for(const item of [p.video,p.csv])if(!local&&item?.url&&!media.some(m=>m.url===item.url))throw new Error('Project references media that is not in this workspace. Import the files first or restore them to the project folder.');
 }
-$('projectFile').onchange=action(async e=>{
-  const f=e.target.files[0];e.target.value='';if(!f)return;const p=JSON.parse(await f.text());validateProject(p);
+async function restoreProject(p,local=false) {
+  validateProject(p,local);
+  browserAssets=local?(p.browser?.assets||{}):{};
+  const warnings=[];
+  let csvFile,videoFile;
+  if(local){
+    for(const kind of ['csv','video'])try{const file=p[kind]?.url?null:await loadAsset(browserAssets[kind]);if(kind==='csv')csvFile=file;else videoFile=file;}catch(error){warnings.push(`Could not restore ${kind}: ${error.message}`);}
+  }
+  const csvAvailable=p.csv?.url&&media.some(m=>m.url===p.csv.url),videoAvailable=p.video?.url&&media.some(m=>m.url===p.video.url);
   state.pendingMapping=p.timeColumn?{column:p.timeColumn,unit:p.timeUnit}:null;
-  if(p.csv?.url){const response=await fetch(p.csv.url);if(!response.ok)throw new Error('Saved CSV is unavailable.');await loadCSV(await response.text(),p.csv.name,p.csv.url);$('csvSelect').value=p.csv.url;}
-  else {state.csv=null;state.series=null;state.csvName=p.csv?.name||'';state.csvURL='';$('csvSelect').value='';$('csvMeta').textContent=`Reimport ${state.csvName||'a CSV'}`;$('dataClip').textContent='Reattach telemetry';}
-  if(p.video?.url){await loadVideo(p.video.url,p.video.name);$('videoSelect').value=p.video.url;}else {video.pause();video.removeAttribute('src');video.load();state.videoURL='';state.videoSources=null;state.videoName=p.video?.name||'';canvas.classList.remove('loaded');$('emptyState').hidden=false;$('videoMeta').textContent=`Reimport ${state.videoName||'a video'}`;}
+  if(csvFile){await loadCSV(await csvFile.text(),csvFile.name);$('csvSelect').value='';}
+  else if(csvAvailable){const response=await fetch(p.csv.url);if(!response.ok)throw new Error('Saved CSV is unavailable.');await loadCSV(await response.text(),p.csv.name,p.csv.url);$('csvSelect').value=p.csv.url;}
+  else {state.csv=null;state.series=null;state.csvName=p.csv?.name||'';state.csvURL=p.csv?.url||'';$('csvSelect').value='';$('csvMeta').textContent=`Reimport ${state.csvName||'a CSV'}`;$('dataClip').textContent='Reattach telemetry';}
+  if(videoFile){if(videoObjectURL)URL.revokeObjectURL(videoObjectURL);videoObjectURL=URL.createObjectURL(videoFile);await loadVideo(videoObjectURL,videoFile.name);$('videoSelect').value='';}
+  else if(videoAvailable){await loadVideo(p.video.url,p.video.name);$('videoSelect').value=p.video.url;}else {video.pause();video.removeAttribute('src');video.load();state.videoURL=p.video?.url||'';state.videoSources=null;state.videoName=p.video?.name||'';canvas.classList.remove('loaded');$('emptyState').hidden=false;$('videoMeta').textContent=`Reimport ${state.videoName||'a video'}`;}
   state.nodes=p.nodes||[];state.layers=p.layers;state.sync=p.sync;state.launchHeight=p.launchHeight??0;state.launchField=p.launchField||'baro_height';updateLaunchUI();state.timeColumn=p.timeColumn;state.timeUnit=p.timeUnit;state.interpolation=p.interpolation==='hold'?'hold':'linear';
   if(state.csv){state.series=buildSeries(state.csv,state.timeColumn,state.timeUnit);updateDataUI();state.pendingMapping=null;}
   migrateHeightReferences(state.nodes,state.layers,state.launchField);validateNodes(state.nodes);if(!$('nodesPanel').hidden)renderNodes();
-  state.selected=state.layers[0]?.id;updateSyncUI();renderLayers();renderInspector();notice('Project opened'+(!p.video?.url||!p.csv?.url?' · reattach imported media to continue.':'.'));
+  state.selected=state.layers.some(l=>l.id===p.browser?.selected)?p.browser.selected:state.layers[0]?.id;
+  if(local){
+    state.guides=p.browser?.guides??true;$('toggleGuides').classList.toggle('active',state.guides);
+    video.muted=!!p.browser?.muted;$('mute').textContent=video.muted?'Audio off':'Audio on';
+    if([.25,.5,1,2].includes(p.browser?.playback)){video.playbackRate=p.browser.playback;$('playback').value=p.browser.playback;}
+    if(Number.isFinite(video.duration)&&Number.isFinite(p.browser?.time))video.currentTime=Math.max(0,Math.min(video.duration,p.browser.time));
+  }
+  updateSyncUI();renderLayers();renderInspector();
+  if(p.video?.name&&!videoFile&&!videoAvailable)warnings.push(`Reimport ${p.video.name}`);
+  if(p.csv?.name&&!csvFile&&!csvAvailable)warnings.push(`Reimport ${p.csv.name}`);
+  if(state.layers.some(l=>!registry.has(l.type)))warnings.push('Reload missing overlay plugins');
+  notice((local?'Project restored from browser':'Project opened')+(warnings.length?' · '+warnings.join(' · '):'.'),!!warnings.length);
+}
+$('projectFile').onchange=action(async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  await restoreProject(JSON.parse(await f.text()));
+  autosaveReady=!!projectStorage;
 });
+
 
 function showExportProgress(title,detail,percent=null) {
   $('exportProgressPanel').hidden=false;
@@ -307,5 +355,20 @@ async function init() {
   const response=await fetch('/api/media');if(!response.ok)throw new Error('Could not list workspace media.');media=await response.json();
   for(const m of media){const target=/\.csv$/i.test(m.name)?$('csvSelect'):$('videoSelect');const option=document.createElement('option');option.value=m.url;option.textContent=m.name;target.append(option);}
   if(!media.length)$('demo').hidden=true;renderLayers();renderInspector();
+  try{
+    projectStorage=createProjectStorage(localStorage);
+    const saved=projectStorage.read();
+    if(saved){
+      storedPlugins=saved.browser?.plugins||[];
+      for(const plugin of storedPlugins){
+        if(registry.has(plugin.type))continue;
+        const url=URL.createObjectURL(new Blob([plugin.source],{type:'text/javascript'}));
+        try{const module=await import(url);registerOverlay(module.default);pluginURLs.push(url);}catch(error){URL.revokeObjectURL(url);notice(`Reload plugin ${plugin.type}: ${error.message}`,true);}
+      }
+      await restoreProject(saved,true);
+    }
+    autosaveReady=true;
+  }catch(error){$('autosaveStatus').textContent='Restore failed';notice(`Browser project could not be restored: ${error.message}. The saved copy has been kept.`,true);}
+
 }
 action(init)();

@@ -953,3 +953,9 @@ body.exporting main {
   overflow-wrap:anywhere;
   font-variant-numeric:tabular-nums;
 }
+
+#autosaveStatus {
+  font-size:11px;
+  max-width:120px;
+  line-height:1.3;
+}
