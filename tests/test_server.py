@@ -38,12 +38,25 @@ class ServerTest(unittest.TestCase):
             for route, body in [('start', {'name': 'source.mp4', 'muted': True}), ('finish', {'id': 'job'}), ('cancel', {'id': 'job'})]:
                 with urlopen(Request(self.url + '/api/render/' + route, data=json.dumps(body).encode())) as response:
                     self.assertEqual(response.status, 200)
-            exports.start.assert_called_once_with('source.mp4', True)
+            exports.start.assert_called_once_with('source.mp4', True, None)
             with urlopen(Request(self.url + '/api/render/frame', data=b'png-data', headers={'X-Export-ID': 'job', 'X-Frame-Index': '0'})) as response:
                 self.assertEqual(json.load(response), {'frames': 1})
             exports.frame.assert_called_once_with('job', 0, b'png-data')
             with urlopen(Request(self.url + '/api/render/upload', data=b'video', headers={'X-Video-Name': 'source.mp4'})) as response:
                 self.assertEqual(json.load(response), {'name': 'imported.mp4'})
+
+    def test_export_settings_are_forwarded_and_source_info_is_available(self):
+        settings = {'codec': 'h264', 'bitrate': 8000000, 'encoder': 'cpu', 'frameRate': '25'}
+        with patch('server.EXPORTS') as exports:
+            exports.start.return_value = {'id': 'job'}
+            exports.info.return_value = {'duration': 60, 'bitrate': 8000000, 'audioBitrate': 192000}
+            exports.discard.return_value = {'discarded': True}
+            for route, body in [('info', {'name': 'source.mp4'}), ('start', {'name': 'source.mp4', 'settings': settings}), ('discard', {'name': 'import.mp4'})]:
+                with urlopen(Request(self.url + '/api/render/' + route, data=json.dumps(body).encode())) as response:
+                    self.assertEqual(response.status, 200)
+            exports.start.assert_called_once_with('source.mp4', False, settings)
+            exports.info.assert_called_once_with('source.mp4')
+            exports.discard.assert_called_once_with('import.mp4')
 
     def test_media_inventory(self):
         with urlopen(self.url + '/api/media') as r:

@@ -72,6 +72,41 @@ class OfflineExportTest(unittest.TestCase):
             for channel in range(3):
                 self.assertLess(abs(pixels[index * 3 + channel] - expected[channel]), 10)
 
+    def test_custom_settings_encode_selected_codec_rate_and_audio(self):
+        settings = {'codec': 'h264', 'encoder': 'cpu', 'frameRate': '25', 'bitrate': 800000}
+        job = self.exports.start('source.mp4', muted=True, settings=settings)
+        self.assertEqual((job['codec'], job['rate'], job['bitrate'], job['hardware']), ('H.264', '25', 800000, False))
+        for index in range(job['frames']):
+            self.exports.frame(job['id'], index, png(128, 96, 100))
+        result = self.exports.finish(job['id'])
+        output = self.root / '.export-cache' / Path(result['url']).name
+        streams = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_streams', '-of', 'json', str(output)]))['streams']
+        self.assertEqual(len(streams), 1)
+        self.assertEqual(streams[0]['codec_name'], 'h264')
+        self.assertEqual(streams[0]['r_frame_rate'], '25/1')
+        self.assertEqual(int(streams[0]['nb_frames']), job['frames'])
+        self.assertEqual((streams[0]['width'], streams[0]['height']), (128, 96))
+
+    def test_source_info_and_cancelled_dialog_import_cleanup(self):
+        info = self.exports.info('source.mp4')
+        self.assertEqual(info['codec'], 'hevc')
+        self.assertEqual(info['rate'], '30000/1001')
+        self.assertGreater(info['duration'], 0)
+        self.assertTrue(info['hasAudio'])
+        self.assertGreater(info['audioBitrate'], 0)
+        source = (self.root / 'source.mp4').read_bytes()
+        imported = self.exports.upload('source.mp4', io.BytesIO(source), len(source))
+        path = self.exports.imports[imported['name']]
+        self.exports.discard(imported['name'])
+        self.assertFalse(path.exists())
+        self.assertTrue((self.root / 'source.mp4').exists())
+
+    def test_invalid_export_settings_are_rejected_before_encoding(self):
+        for settings in [[], {'codec': 'bogus'}, {'encoder': 'bogus'}, {'frameRate': '0'}, {'bitrate': -1}, {'bitrate': True}, {'bitrate': 201000000}]:
+            with self.subTest(settings=settings), self.assertRaises(ValueError):
+                self.exports.start('source.mp4', settings=settings)
+        self.assertFalse(self.exports.jobs)
+
     def test_import_cancel_and_out_of_order_frames(self):
         source = (self.root / 'source.mp4').read_bytes()
         imported = self.exports.upload('source.mp4', io.BytesIO(source), len(source))

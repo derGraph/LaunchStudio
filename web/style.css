@@ -959,3 +959,21 @@ body.exporting main {
   max-width:120px;
   line-height:1.3;
 }
+
+#exportSettingsFields {
+  border:0;
+  padding:0;
+  margin:0;
+  min-width:0;
+}
+.export-estimate {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:16px;
+  padding:16px;
+  margin-top:20px;
+  border:1px solid var(--line);
+  border-radius:8px;
+}
+.export-estimate strong { color:var(--accent);font-size:22px; }

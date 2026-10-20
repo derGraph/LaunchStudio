@@ -18,7 +18,7 @@ EXPORTS = OfflineExports(ROOT)
 class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         path = urlsplit(self.path).path
-        if path not in ('/api/export-source', '/api/render/upload', '/api/render/start', '/api/render/frame', '/api/render/finish', '/api/render/cancel'):
+        if path not in ('/api/export-source', '/api/render/upload', '/api/render/info', '/api/render/discard', '/api/render/start', '/api/render/frame', '/api/render/finish', '/api/render/cancel'):
             self.send_error(404)
             return
         try:
@@ -37,7 +37,11 @@ class Handler(SimpleHTTPRequestHandler):
                 if not isinstance(request, dict):
                     raise ValueError('Invalid export request.')
                 if path == '/api/render/start':
-                    result = EXPORTS.start(request.get('name'), bool(request.get('muted')))
+                    result = EXPORTS.start(request.get('name'), bool(request.get('muted')), request.get('settings'))
+                elif path == '/api/render/info':
+                    result = EXPORTS.info(request.get('name'))
+                elif path == '/api/render/discard':
+                    result = EXPORTS.discard(request.get('name'))
                 elif path == '/api/render/finish':
                     result = EXPORTS.finish(request.get('id'))
                 elif path == '/api/render/cancel':

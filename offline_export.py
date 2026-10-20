@@ -41,7 +41,7 @@ class OfflineExports:
         self.imports[token] = path
         return {'name': token}
 
-    def start(self, name, muted=False):
+    def _inspect(self, name):
         if not isinstance(name, str) or Path(name).name != name or Path(name).suffix.lower() not in ('.mp4', '.mov', '.webm'):
             raise ValueError('Choose an original workspace video.')
         imported = self.imports.get(name)
@@ -50,8 +50,43 @@ class OfflineExports:
             raise ValueError('The original video is missing.')
         result = subprocess.run(['ffprobe', '-v', 'error', '-show_streams', '-show_format', '-of', 'json', str(source)], check=True, capture_output=True, text=True, timeout=30)
         metadata = json.loads(result.stdout)
+        return source, imported, metadata
+
+    def info(self, name):
+        _, _, metadata = self._inspect(name)
         v = next(s for s in metadata['streams'] if s['codec_type'] == 'video')
-        rate = Fraction(v['r_frame_rate'])
+        audio = [s for s in metadata['streams'] if s['codec_type'] == 'audio']
+        width, height = v['width'], v['height']
+        rotation = next((s.get('rotation', 0) for s in v.get('side_data_list', []) if 'rotation' in s), 0)
+        if abs(rotation) % 180 == 90:
+            width, height = height, width
+        return dict(codec=v['codec_name'], width=width, height=height,
+                    rate=v['r_frame_rate'], duration=float(v.get('duration') or metadata['format']['duration']),
+                    bitrate=max(1_000_000, int(v.get('bit_rate') or metadata['format'].get('bit_rate') or 20_000_000)),
+                    audioBitrate=sum(int(a.get('bit_rate') or 192000) for a in audio), hasAudio=bool(audio))
+
+    def discard(self, name):
+        if any(job['name'] == name for job in self.jobs.values()):
+            raise ValueError('This source is in use by an export.')
+        source = self.imports.pop(name, None)
+        if source:
+            source.unlink(missing_ok=True)
+        return {'discarded': True}
+
+    def start(self, name, muted=False, settings=None):
+        settings = {} if settings is None else settings
+        if not isinstance(settings, dict):
+            raise ValueError('Invalid export settings.')
+        if settings.get('codec', 'source') not in ('source', 'hevc', 'h264') or settings.get('encoder', 'auto') not in ('auto', 'cpu'):
+            raise ValueError('Invalid export codec or encoder.')
+        if settings.get('frameRate', 'source') not in ('source', '24', '25', '30000/1001', '30', '50', '60000/1001', '60'):
+            raise ValueError('Invalid export frame rate.')
+        chosen_bitrate = settings.get('bitrate')
+        if chosen_bitrate is not None and (type(chosen_bitrate) is not int or not 100_000 <= chosen_bitrate <= 200_000_000):
+            raise ValueError('Video bitrate must be between 0.1 and 200 Mbps.')
+        source, imported, metadata = self._inspect(name)
+        v = next(s for s in metadata['streams'] if s['codec_type'] == 'video')
+        rate = Fraction(v['r_frame_rate'] if settings.get('frameRate', 'source') == 'source' else settings['frameRate'])
         if not 1 <= rate <= 240:
             raise ValueError('Unsupported source frame rate.')
         duration = float(v.get('duration') or metadata['format']['duration'])
@@ -64,7 +99,12 @@ class OfflineExports:
         workers = max(1, min(8, available - 1))
         family = 'hevc' if v['codec_name'] == 'hevc' else 'h264'
         bitrate = max(1_000_000, int(v.get('bit_rate') or metadata['format'].get('bit_rate') or 20_000_000))
-        encoder = select_encoder(family, width, height, str(rate), bitrate)
+        if settings.get('codec', 'source') != 'source':
+            family = settings['codec']
+        if chosen_bitrate is not None:
+            bitrate = chosen_bitrate
+        encoder = (dict(name='libx265' if family == 'hevc' else 'libx264', label='CPU', inputs=[], filter='', options=['-preset', 'veryfast'], hardware=False)
+                   if settings.get('encoder') == 'cpu' else select_encoder(family, width, height, str(rate), bitrate))
         codec = encoder['name']
         token = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
         cache = self.root / '.export-cache'
@@ -74,7 +114,7 @@ class OfflineExports:
         command = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', *encoder['inputs'], '-i', str(source),
                    '-f', 'image2pipe', '-framerate', str(rate), '-vcodec', 'png', '-i', 'pipe:0',
                    '-filter_complex_threads', str(min(4, workers)), '-filter_complex',
-                   f'[0:v]setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1,fps={rate},scale=iw:ih:out_range=tv,format=yuv420p[base];[base][1:v]overlay=shortest=1:format=yuv420{encoder["filter"]}[out]',
+                   f'[0:v]setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1,fps={rate},scale=iw:ih:out_range=tv,format=yuv420p[base];[base][1:v]overlay=eof_action=repeat:repeatlast=1:format=yuv420{encoder["filter"]}[out]',
                    '-map', '[out]']
         if not muted:
             command += ['-map', '0:a?']

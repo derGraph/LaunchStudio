@@ -4,6 +4,7 @@ import {operations, validateNodes, createEvaluator, parseEnumMappings, ensureGro
 import {fillOverlayBackground} from './rendering.js';
 import {startVideoRenderer, cacheSamples} from './playback.js';
 import {renderFrames} from './export-pipeline.js';
+import {estimatedExportBytes,formatFileSize} from './export-settings.js';
 import {createProjectStorage,storeAsset,loadAsset} from './project-storage.js';
 import {createChartRangeProvider} from './chart.js';
 import {resolveVideoSources, previewSize} from './media.js';
@@ -12,12 +13,13 @@ const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('preview'), ctx = canvas.getContext('2d');
 const state = {nodes:[],layers:[], selected:null, csv:null, series:null, csvName:'', videoName:'', videoURL:'', csvURL:'', sync:{videoAnchor:0,dataAnchor:0,rate:1}, launchHeight:0, launchField:'baro_height', guides:true, timeColumn:'', timeUnit:'us', interpolation:'linear', pendingMapping:null};
 let cancelExport=false;
+let exportPreferences={codec:'source',encoder:'auto',frameRate:'source',bitrate:null,includeAudio:null};
 let projectStorage,autosaveReady=false,activeActions=0,browserAssets={},storedPlugins=[];
 function projectSnapshot() {
-  return {version:1,video:{name:state.videoName,url:state.videoURL},csv:{name:state.csvName,url:state.csvURL},sync:state.sync,timeColumn:state.timeColumn,timeUnit:state.timeUnit,interpolation:state.interpolation,launchHeight:state.launchHeight,launchField:state.launchField,nodes:state.nodes,layers:state.layers};
+  return {version:1,video:{name:state.videoName,url:state.videoURL},csv:{name:state.csvName,url:state.csvURL},sync:state.sync,timeColumn:state.timeColumn,timeUnit:state.timeUnit,interpolation:state.interpolation,launchHeight:state.launchHeight,launchField:state.launchField,nodes:state.nodes,layers:state.layers,exportSettings:exportPreferences};
 }
-function autosave() {
-  if(!autosaveReady||activeActions||exporting)return;
+function autosave(force=false) {
+  if(!autosaveReady||((activeActions||exporting)&&force!==true))return;
   try{
     projectStorage.save({...projectSnapshot(),browser:{assets:browserAssets,plugins:storedPlugins,selected:state.selected,guides:state.guides,time:video.currentTime,playback:video.playbackRate,muted:video.muted}});
     if($('autosaveStatus').textContent!=='Saved in browser')$('autosaveStatus').textContent='Saved in browser';
@@ -246,6 +248,7 @@ function validateProject(p,local=false) {
 async function restoreProject(p,local=false) {
   validateProject(p,local);
   browserAssets=local?(p.browser?.assets||{}):{};
+  exportPreferences={codec:'source',encoder:'auto',frameRate:'source',bitrate:null,includeAudio:null,...p.exportSettings};
   const warnings=[];
   let csvFile,videoFile;
   if(local){
@@ -294,25 +297,55 @@ async function exportRequest(path,body) {
   const response=await fetch('/api/render/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const result=await response.json();if(!response.ok)throw new Error(result.error||'Export failed.');return result;
 }
+$('closeExportSettings').onclick=$('cancelExportSettings').onclick=()=>$('exportSettingsDialog').close();
+$('exportSettingsForm').onsubmit=e=>{e.preventDefault();if(e.target.reportValidity())$('exportSettingsDialog').close('export');};
+async function chooseExportSettings(sources) {
+  const dialog=$('exportSettingsDialog');dialog.returnValue='';
+  $('exportSettingsFields').disabled=true;$('exportSourceInfo').textContent='Reading original video…';$('exportSizeEstimate').textContent='—';
+  const closed=new Promise(resolve=>dialog.addEventListener('close',()=>resolve(dialog.returnValue==='export'),{once:true}));
+  dialog.showModal();let name=sources.workspaceOriginal,imported=false;
+  try{
+    if(!name){
+      $('exportSourceInfo').textContent='Reading imported original on the local server…';
+      const original=await (await fetch(sources.originalURL)).blob();
+      const response=await fetch('/api/render/upload',{method:'POST',headers:{'X-Video-Name':encodeURIComponent(sources.originalName)},body:original});
+      const result=await response.json();if(!response.ok)throw new Error(result.error||'Could not upload original.');name=result.name;imported=true;
+    }
+    if(!dialog.open){if(imported)await exportRequest('discard',{name});return null;}
+    const info=await exportRequest('info',{name});
+    if(!dialog.open){if(imported)await exportRequest('discard',{name});return null;}
+    $('exportSourceInfo').textContent=`${info.width} × ${info.height} · ${info.codec.toUpperCase()} · ${info.rate} fps · ${info.duration.toFixed(1)} s`;
+    for(const [id,key] of [['exportCodec','codec'],['exportEncoder','encoder'],['exportFrameRate','frameRate']]){
+      const select=$(id);select.value=exportPreferences[key];if(!select.value)select.selectedIndex=0;
+    }
+    $('exportMatchBitrate').checked=exportPreferences.bitrate==null;
+    $('exportBitrate').value=((exportPreferences.bitrate??info.bitrate)/1e6).toFixed(2);
+    $('exportAudio').checked=info.hasAudio&&(exportPreferences.includeAudio??!video.muted);$('exportAudio').disabled=!info.hasAudio;
+    function updateEstimate(){
+      $('exportBitrate').disabled=$('exportMatchBitrate').checked;
+      if($('exportMatchBitrate').checked)$('exportBitrate').value=(info.bitrate/1e6).toFixed(2);
+      const bitrate=$('exportMatchBitrate').checked?info.bitrate:$('exportBitrate').valueAsNumber*1e6;
+      $('exportSizeEstimate').textContent=formatFileSize(estimatedExportBytes(info.duration,bitrate,$('exportAudio').checked?info.audioBitrate:0));
+    }
+    $('exportSettingsForm').oninput=updateEstimate;updateEstimate();$('exportSettingsFields').disabled=false;
+    if(!await closed){if(imported)await exportRequest('discard',{name});return null;}
+    exportPreferences={codec:$('exportCodec').value,encoder:$('exportEncoder').value,frameRate:$('exportFrameRate').value,bitrate:$('exportMatchBitrate').checked?null:Math.round($('exportBitrate').valueAsNumber*1e6),includeAudio:$('exportAudio').checked};
+    autosave(true);
+    return {name,imported,settings:exportPreferences,muted:!exportPreferences.includeAudio};
+  }catch(error){if(dialog.open)dialog.close();if(imported)await exportRequest('discard',{name}).catch(()=>{});throw error;}
+}
 $('export').onclick=action(async()=>{
   if(exporting){cancelExport=true;$('export').textContent='Cancelling…';showExportProgress('Cancelling export…','Waiting for the current operation to finish.');return;}
   if(!video.src||!Number.isFinite(video.duration))throw new Error('Load a video before exporting.');
   const sources=state.videoSources;
   if(!sources?.originalURL)throw new Error('The original video is missing.');
+  const chosen=await chooseExportSettings(sources);if(!chosen)return;
   const wasPaused=video.paused;video.pause();let job,completed=false;
   exporting=true;cancelExport=false;document.body.classList.add('exporting');
   $('export').textContent='Cancel export';$('loadProject').disabled=true;$('saveProject').disabled=true;
   showExportProgress('Preparing export…','Reading original video settings.');
   try{
-    let name=sources.workspaceOriginal;
-    if(!name){
-      showExportProgress('Preparing export…','Uploading the original to the local export server.');
-      notice('Uploading the imported original for offline export…');
-      const original=await (await fetch(sources.originalURL)).blob();
-      const response=await fetch('/api/render/upload',{method:'POST',headers:{'X-Video-Name':encodeURIComponent(sources.originalName)},body:original});
-      const result=await response.json();if(!response.ok)throw new Error(result.error||'Could not upload original.');name=result.name;
-    }
-    job=await exportRequest('start',{name,muted:video.muted});
+    job=await exportRequest('start',{name:chosen.name,muted:chosen.muted,settings:chosen.settings});
     const output=document.createElement('canvas');output.width=job.width;output.height=job.height;
     notice(`Rendering ${job.codec} MP4 using ${job.encoder} at ${job.width} × ${job.height}, ${job.rate} fps. Every frame is encoded offline.`);
     showExportProgress('Rendering frames · 0%',`0 / ${job.frames.toLocaleString()} frames · ${job.encoder}`,0);
@@ -344,6 +377,7 @@ $('export').onclick=action(async()=>{
     throw error;
   }finally{
     if(job&&!completed)await exportRequest('cancel',{id:job.id}).catch(()=>{});
+    if(!job&&chosen.imported)await exportRequest('discard',{name:chosen.name}).catch(()=>{});
     exporting=false;$('dismissExportProgress').hidden=false;document.body.classList.remove('exporting');$('export').textContent='↗ Export video';$('loadProject').disabled=false;$('saveProject').disabled=false;
     $('resolution').textContent=`${canvas.width} × ${canvas.height}`;
     if(!wasPaused)video.play().catch(()=>{});
