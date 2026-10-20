@@ -232,21 +232,32 @@ $('projectFile').onchange=action(async e=>{
   state.selected=state.layers[0]?.id;updateSyncUI();renderLayers();renderInspector();notice('Project opened'+(!p.video?.url||!p.csv?.url?' · reattach imported media to continue.':'.'));
 });
 
+function showExportProgress(title,detail,percent=null) {
+  $('exportProgressPanel').hidden=false;
+  if($('exportProgressTitle').textContent!==title)$('exportProgressTitle').textContent=title;
+  $('exportProgressDetail').textContent=detail;
+  $('dismissExportProgress').hidden=exporting;
+  if(percent===null)$('exportProgress').removeAttribute('value');
+  else $('exportProgress').value=percent;
+}
+$('dismissExportProgress').onclick=()=>{$('exportProgressPanel').hidden=true;};
 async function exportRequest(path,body) {
   const response=await fetch('/api/render/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const result=await response.json();if(!response.ok)throw new Error(result.error||'Export failed.');return result;
 }
 $('export').onclick=action(async()=>{
-  if(exporting){cancelExport=true;$('export').textContent='Cancelling…';return;}
+  if(exporting){cancelExport=true;$('export').textContent='Cancelling…';showExportProgress('Cancelling export…','Waiting for the current operation to finish.');return;}
   if(!video.src||!Number.isFinite(video.duration))throw new Error('Load a video before exporting.');
   const sources=state.videoSources;
   if(!sources?.originalURL)throw new Error('The original video is missing.');
   const wasPaused=video.paused;video.pause();let job,completed=false;
   exporting=true;cancelExport=false;document.body.classList.add('exporting');
   $('export').textContent='Cancel export';$('loadProject').disabled=true;$('saveProject').disabled=true;
+  showExportProgress('Preparing export…','Reading original video settings.');
   try{
     let name=sources.workspaceOriginal;
     if(!name){
+      showExportProgress('Preparing export…','Uploading the original to the local export server.');
       notice('Uploading the imported original for offline export…');
       const original=await (await fetch(sources.originalURL)).blob();
       const response=await fetch('/api/render/upload',{method:'POST',headers:{'X-Video-Name':encodeURIComponent(sources.originalName)},body:original});
@@ -255,22 +266,30 @@ $('export').onclick=action(async()=>{
     job=await exportRequest('start',{name,muted:video.muted});
     const output=document.createElement('canvas');output.width=job.width;output.height=job.height;
     notice(`Rendering ${job.codec} MP4 at ${job.width} × ${job.height}, ${job.rate} fps. Every frame is encoded offline.`);
+    showExportProgress('Rendering frames · 0%',`0 / ${job.frames.toLocaleString()} frames`,0);
     for(let frame=0;frame<job.frames;frame++){
       if(cancelExport)break;
       draw(video,output,frame/job.frameRate,true);
       const png=await new Promise((resolve,reject)=>output.toBlob(blob=>blob?resolve(blob):reject(new Error('Could not render overlay frame.')),'image/png'));
       const response=await fetch('/api/render/frame',{method:'POST',headers:{'X-Export-ID':job.id,'X-Frame-Index':String(frame)},body:png});
       if(!response.ok){const result=await response.json();throw new Error(result.error||'Frame encoding failed.');}
-      $('resolution').textContent=`EXPORT ${job.width} × ${job.height} · ${Math.floor((frame+1)/job.frames*100)}%`;
+      const percent=(frame+1)/job.frames*100;
+      if(!cancelExport)showExportProgress(`Rendering frames · ${Math.floor(percent)}%`,`${(frame+1).toLocaleString()} / ${job.frames.toLocaleString()} frames`,percent);
+      $('resolution').textContent=`EXPORT ${job.width} × ${job.height} · ${Math.floor(percent)}%`;
     }
-    if(cancelExport){notice('Export cancelled.');return;}
+    if(cancelExport){showExportProgress('Export cancelled','The unfinished video was discarded.',0);notice('Export cancelled.');return;}
+    showExportProgress('Finishing MP4…',`All ${job.frames.toLocaleString()} frames rendered. Finalizing the video file.`);
     $('resolution').textContent='Finishing MP4 encoding…';
     const result=await exportRequest('finish',{id:job.id});completed=true;
     const link=document.createElement('a');link.href=result.url;link.download='flight-overlay.mp4';link.click();
+    showExportProgress('Export complete · 100%','Your MP4 is ready. Download started.',100);
     notice(`Exported ${job.codec} MP4 · ${job.width} × ${job.height} · ${job.rate} fps.`);
+  }catch(error){
+    showExportProgress('Export failed',error.message,0);
+    throw error;
   }finally{
     if(job&&!completed)await exportRequest('cancel',{id:job.id}).catch(()=>{});
-    exporting=false;document.body.classList.remove('exporting');$('export').textContent='↗ Export video';$('loadProject').disabled=false;$('saveProject').disabled=false;
+    exporting=false;$('dismissExportProgress').hidden=false;document.body.classList.remove('exporting');$('export').textContent='↗ Export video';$('loadProject').disabled=false;$('saveProject').disabled=false;
     $('resolution').textContent=`${canvas.width} × ${canvas.height}`;
     if(!wasPaused)video.play().catch(()=>{});
   }
