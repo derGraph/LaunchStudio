@@ -1,6 +1,6 @@
 export function chartWindow(time, props, sample, count=240) {
   const span=Math.max(.1,Number(props.window)||10);
-  const marker=Math.max(0,Math.min(1,(Number(props.markerPosition) || 0)/100));
+  const marker=.5;
   const start=time-span*marker;
   const points=Array.from({length:count+1},(_,i)=>{
     const t=start+span*i/count,value=sample(props.field,t);
@@ -16,9 +16,9 @@ export function chartWindow(time, props, sample, count=240) {
 }
 
 export function renderChart(ctx,{width:w,height:h,props:p,time,sample}) {
-  const model=chartWindow(time,p,sample),left=w*.14,right=w*.95,top=h*.25,bottom=h*.78;
+  const model=chartWindow(time,p,sample),left=w*.14,right=w*.86,top=h*.25,bottom=h*.78;
   const x=f=>left+(right-left)*f,y=v=>bottom-(v-model.min)/(model.max-model.min)*(bottom-top);
-  ctx.fillStyle=p.color;ctx.font=`600 ${h*.09}px system-ui`;ctx.fillText(p.label||'CHART',w*.06,h*.13,w*.55);
+  ctx.fillStyle=p.color;ctx.font=`600 ${h*.09}px system-ui`;ctx.fillText(p.label||'CHART',w*.06,h*.13,w*.45);
   ctx.textAlign='right';ctx.fillStyle='#ffffff';ctx.fillText(model.value===null?'—':`${model.value.toFixed(2)} ${p.unit||''}`,right,h*.13,w*.34);
   ctx.font=`${h*.065}px system-ui`;
   for(let i=0;i<=2;i++){

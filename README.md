@@ -22,7 +22,7 @@ python3 prepare_media.py
 python3 prepare_media.py path/to/video.mp4
 ```
 
-These `.browser.mp4` copies preserve timing and audio, with 30 fps and dimensions bounded by 720 × 1280. The demo prefers a prepared fast clip; select a prepared slow-motion clip from the video selector. Originals are preserved. Refresh the app after preparing new copies.
+These `.browser.mp4` copies preserve audio and approximate clip timing, with 30 fps and dimensions bounded by 720 × 1280. The editor automatically uses an available `.browser.mp4` copy for preview, whether you select the original or the proxy. Export remains linked to the original. Originals are preserved. Refresh the app after preparing new copies.
 
 ## Edit an overlay
 
@@ -36,7 +36,7 @@ In **Element → Appearance**, enable **Transparent background**, or set **Backg
 
 ## Scrolling chart
 
-Choose **Add overlay → Scrolling chart** and select a CSV field or numeric calculation. A fixed **NOW** line marks the current synchronized CSV time while the data scrolls beneath it. Adjust the visible time span, marker position, marker color, units, and vertical scale in the inspector. At the default 75% marker position, a 10-second window shows 7.5 seconds of history and 2.5 seconds ahead; at 100%, the chart shows history only. The time axis shows seconds relative to NOW. Seeking and slow-motion synchronization use the same CSV time mapping as other overlays.
+Choose **Add overlay → Scrolling chart** and select a CSV field or numeric calculation. A fixed **NOW** line marks the current synchronized CSV time while the data scrolls beneath it. The NOW line stays at the center of the plot, including for existing projects. A 10-second window shows 5 seconds of history and 5 seconds ahead. Adjust the visible time span, marker color, units, and vertical scale in the inspector. The time axis shows seconds relative to NOW. Seeking and slow-motion synchronization use the same CSV time mapping as other overlays.
 
 Automatic vertical scaling follows the visible data; a fixed minimum and maximum keep the scale steady. If a fixed range has maximum ≤ minimum, the chart falls back to automatic scaling. Missing and nonnumeric samples create gaps, while the NOW marker remains visible. Combine the chart with a transparent background to draw directly over the footage.
 
@@ -100,7 +100,13 @@ Enum nodes hold the last CSV sample even when the project uses linear interpolat
 
 **Save project** downloads a JSON project containing layers, calculations, synchronization, timestamp mapping, and launch height. **Open project** restores those settings. Workspace media is relinked automatically by filename; files imported using a file picker must be reimported. Load custom plugins before opening projects that use them. The project file stores configuration and references, not copies of video, CSV, or plugin code.
 
-**Export video** records the composited canvas to a downloadable WebM at 30 fps, including the media element's audio through Web Audio. Export starts at the beginning and runs in real time at normal video playback speed, retaining your CSV mapping. The preview/export resolution preserves aspect ratio with the longest edge capped at 1920 pixels. Guides are excluded. Keep the tab visible during recording: background tab throttling can drop frames. **Stop & save** downloads a partial recording. Large recordings are buffered in browser memory. Frame-accurate offline rendering and MP4 encoding are future extensions; the current recorder depends on browser playback and recording support.
+**Export video** uses a separate canvas at the original video's native dimensions. Preview remains capped at a 1280-pixel longest edge and uses a small `.browser.mp4` copy when available. Export never enlarges that preview: it opens the linked original and redraws overlays at full resolution, retaining their relative position, size, and CSV synchronization. The output is a downloadable WebM with audio. Guides are excluded. The original's full duration is used, which may differ slightly from a preview rounded to 30 fps.
+
+For workspace files, FFprobe reads the original's dimensions and frame rate. HEVC and other unsupported codecs are converted locally to a full-resolution H.264 compatibility copy on the first export. There is no scaling or frame-rate reduction in this preparation step. It can take several minutes; subsequent exports reuse the copy in `.export-cache/`. The compatibility copy is encoded at CRF 18, so this is a high-quality re-encode, not a lossless copy. Changing the original invalidates the cached copy. FFmpeg and FFprobe must be installed for workspace exports.
+
+Imported originals are exported directly from the selected file at their native dimensions; their browser codec must be supported. If an imported original cannot be decoded, place it in the workspace and select it from the video list to enable compatibility preparation. A standalone preview copy without its original cannot be used for full-resolution export. Projects save the original reference and reconnect its preview automatically.
+
+Recording runs in real time at the original frame rate up to 60 fps for workspace sources; imported files use 30 fps. Keep the tab visible during recording: browser playback, background throttling, and encoder performance can drop frames. **Stop & save** downloads a partial recording. The editor returns to its prior preview position afterward. Large, full-resolution recordings are buffered in browser memory. Frame-accurate offline rendering and MP4 output remain future extensions.
 
 ## Overlay plugin interface
 

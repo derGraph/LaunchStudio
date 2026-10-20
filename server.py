@@ -4,6 +4,8 @@ import argparse
 import json
 import mimetypes
 import re
+import subprocess
+from media_export import prepare_export
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
@@ -12,6 +14,35 @@ ROOT = Path(__file__).resolve().parent
 
 
 class Handler(SimpleHTTPRequestHandler):
+    def do_POST(self):
+        if urlsplit(self.path).path != '/api/export-source':
+            self.send_error(404)
+            return
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 4096:
+                raise ValueError('Invalid export request.')
+            request = json.loads(self.rfile.read(length))
+            if not isinstance(request, dict):
+                raise ValueError('Invalid export request.')
+            result = prepare_export(ROOT, request.get('name'))
+            status = 200
+        except (ValueError, TypeError) as error:
+            result, status = {'error': str(error)}, 400
+        except FileNotFoundError:
+            result, status = {'error': 'FFmpeg and FFprobe are required to prepare original footage for export.'}, 503
+        except (OSError, subprocess.SubprocessError):
+            result, status = {'error': 'Could not prepare the original video for export. Check the original file and available disk space.'}, 500
+        body = json.dumps(result).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def do_HEAD(self):
         self.do_GET()
 
@@ -28,8 +59,12 @@ class Handler(SimpleHTTPRequestHandler):
             if self.command != 'HEAD':
                 self.wfile.write(body)
             return
-        base = ROOT if path.startswith('/media/') else ROOT / 'web'
-        relative = path.removeprefix('/media/') if path.startswith('/media/') else path.lstrip('/') or 'index.html'
+        cached = path.startswith('/export-media/')
+        base = ROOT / '.export-cache' if cached else ROOT if path.startswith('/media/') else ROOT / 'web'
+        relative = path.removeprefix('/export-media/') if cached else path.removeprefix('/media/') if path.startswith('/media/') else path.lstrip('/') or 'index.html'
+        if cached and not re.fullmatch(r'[a-f0-9]{64}\.mp4', relative):
+            self.send_error(404)
+            return
         if path.startswith('/media/') and ('/' in relative or Path(relative).suffix.lower() not in ('.csv', '.mp4', '.webm', '.mov')):
             self.send_error(404)
             return

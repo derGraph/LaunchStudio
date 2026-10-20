@@ -6,17 +6,17 @@ import {fillOverlayBackground} from '../web/rendering.js';
 const props={field:'altitude',window:10,markerPosition:75,scale:'auto',label:'Altitude',unit:'m',color:'#b9ef63',markerColor:'#ffffff'};
 test('chart window scrolls past a fixed playhead with both history and future data',()=>{
   const first=chartWindow(20,props,(_field,t)=>t),next=chartWindow(21,props,(_field,t)=>t);
-  assert.equal(first.marker,.75);assert.equal(next.marker,.75);
-  assert.equal(first.start,12.5);assert.equal(next.start,13.5);
+  assert.equal(first.marker,.5);assert.equal(next.marker,.5);
+  assert.equal(first.start,15);assert.equal(next.start,16);
   assert.equal(first.value,20);assert.equal(next.value,21);
   assert.equal(first.start+first.span*first.marker,20);
   const event=18,firstX=(event-first.start)/first.span,nextX=(event-next.start)/next.span;
   assert.ok(Math.abs(firstX-nextX-.1)<1e-10);
 });
-test('chart supports edge markers, fixed scales, missing samples and constant data',()=>{
+test('chart centers legacy marker positions and supports fixed scales and missing data',()=>{
   const left=chartWindow(20,{...props,markerPosition:0},()=>5);
   const right=chartWindow(20,{...props,markerPosition:100},()=>5);
-  assert.equal(left.start,20);assert.equal(right.start,10);assert.ok(left.min<5&&left.max>5);
+  assert.equal(left.start,15);assert.equal(right.start,15);assert.equal(left.marker,.5);assert.equal(right.marker,.5);assert.ok(left.min<5&&left.max>5);
   const fixed=chartWindow(20,{...props,scale:'fixed',min:0,max:100},()=>250);
   assert.equal(fixed.min,0);assert.equal(fixed.max,100);
   const empty=chartWindow(20,props,()=>null);assert.equal(empty.value,null);assert.ok(empty.max>empty.min);
@@ -31,7 +31,7 @@ function drawingContext(){
 }
 test('chart draws its NOW marker even when data is unavailable',()=>{
   const {ctx,calls}=drawingContext();renderChart(ctx,{width:500,height:200,props,time:20,sample:()=>null});
-  const markerX=500*(.14+(.95-.14)*.75);
+  const markerX=250;
   assert.ok(calls.some(c=>c[0]==='moveTo'&&Math.abs(c[1]-markerX)<1e-8&&c[2]===50));
   assert.ok(calls.some(c=>c[0]==='lineTo'&&Math.abs(c[1]-markerX)<1e-8&&c[2]===156));
   assert.ok(calls.some(c=>c[0]==='fillText'&&c[1]==='NOW'));

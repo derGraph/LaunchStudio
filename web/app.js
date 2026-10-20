@@ -2,11 +2,13 @@ import {parseCSV, buildSeries, sample, dataTime, referenceValue} from './data.js
 import {registry, registerOverlay} from './plugins.js';
 import {operations, validateNodes, createEvaluator, parseEnumMappings} from './nodes.js';
 import {fillOverlayBackground} from './rendering.js';
+import {resolveVideoSources, previewSize, exportSettings} from './media.js';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('preview'), ctx = canvas.getContext('2d');
 const state = {nodes:[],layers:[], selected:null, csv:null, series:null, csvName:'', videoName:'', videoURL:'', csvURL:'', sync:{videoAnchor:0,dataAnchor:0,rate:1}, launchHeight:0, launchField:'baro_height', guides:true, timeColumn:'', timeUnit:'us', interpolation:'linear', pendingMapping:null};
-let media = [], videoObjectURL, csvGeneration = 0, videoGeneration = 0, recorder = null, exporting = false, toastTimer, audioContext, audioDestination, pluginURLs = [], paintErrors = new Set();
+let exportRender=null;
+let media = [], videoObjectURL, csvGeneration = 0, videoGeneration = 0, recorder = null, exporting = false, toastTimer, pluginURLs = [], paintErrors = new Set();
 const icons = {metric:'▤', text:'T', gauge:'◒', sparkline:'⌁', chart:'▥'};
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const timecode = t => {t=Number.isFinite(t)?Math.max(0,t):0;return `${String(Math.floor(t/60)).padStart(2,'0')}:${(t%60).toFixed(3).padStart(6,'0')}`;};
@@ -94,13 +96,13 @@ $('pluginFile').onchange=action(async e=>{const file=e.target.files[0];if(!file)
 
 async function loadVideo(url,name) {
   const generation=++videoGeneration;
-  video.pause();state.videoName=name;state.videoURL=url.startsWith('blob:')?'':url;video.src=url;video.load();
+  video.pause();const sources=resolveVideoSources(media,url,name);state.videoSources=sources;name=sources.originalName;state.videoName=name;state.videoURL=url.startsWith('blob:')?'':sources.originalURL||url;video.src=sources.previewURL;video.load();
   await new Promise((resolve,reject)=>{const controller=new AbortController(),timer=setTimeout(()=>finish(new Error('Video took too long to load. Try importing it again.')),20000);function finish(err){clearTimeout(timer);controller.abort();err?reject(err):resolve();}video.addEventListener('loadedmetadata',()=>finish(),{once:true,signal:controller.signal});video.addEventListener('error',()=>finish(new Error('This browser cannot decode this video. Try a compatible MP4 or WebM.')),{once:true,signal:controller.signal});});
   if(generation!==videoGeneration)return;
   // A capped render size keeps high-resolution flight footage responsive.
-  const scale=Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight));canvas.width=Math.round(video.videoWidth*scale);canvas.height=Math.round(video.videoHeight*scale);
+  const size=previewSize(video.videoWidth,video.videoHeight);canvas.width=size.width;canvas.height=size.height;
   canvas.classList.add('loaded');$('emptyState').hidden=true;$('previewName').textContent=name;$('clipName').textContent=name;
-  $('videoMeta').textContent=`${video.videoWidth} × ${video.videoHeight} · ${timecode(video.duration)}`;$('resolution').textContent=`${canvas.width} × ${canvas.height}`;$('scrub').max=video.duration;
+  $('videoMeta').textContent=`Preview ${canvas.width} × ${canvas.height} · ${timecode(video.duration)} · export uses original`;$('resolution').textContent=`${canvas.width} × ${canvas.height}`;$('scrub').max=video.duration;
   $('ruler').innerHTML=Array.from({length:6},(_,i)=>`<span>${timecode(video.duration*i/5).slice(0,5)}</span>`).join('');notice(`Video ready · ${name}`);
 }
 async function loadCSV(text,name,url='') {
@@ -147,26 +149,26 @@ $('demo').onclick=action(async()=>{
   }finally{$('demo').disabled=false;}
 });
 
-function draw() {
-  const w=canvas.width,h=canvas.height;
+function draw(source=video,target=canvas) {
+  const ctx=target.getContext('2d'),w=target.width,h=target.height;
   ctx.clearRect(0,0,w,h);ctx.fillStyle='#111719';ctx.fillRect(0,0,w,h);
-  if(video.readyState>=2)ctx.drawImage(video,0,0,w,h);
-  const resolve=evaluator(), time=syncTime(), inRange=state.series&&time>=0&&time<=state.series.duration;
+  if(source.readyState>=2)ctx.drawImage(source,0,0,w,h);
+  const resolve=evaluator(), time=dataTime(source.currentTime,state.sync), inRange=state.series&&time>=0&&time<=state.series.duration;
   for(const l of state.layers) {
     if(!l.visible)continue;const plugin=registry.get(l.type);if(!plugin)continue;
     const x=l.x*w,y=l.y*h,width=l.w*w,height=l.h*h;
     ctx.save();ctx.translate(x,y);ctx.globalAlpha=l.opacity;
     ctx.beginPath();ctx.roundRect(0,0,width,height,Math.min(width,height)*.07);fillOverlayBackground(ctx,l);ctx.clip();
-    try {plugin.render(ctx,{width,height,props:l.props,time,videoTime:video.currentTime,series:inRange?state.series:null,value:referenceValue(resolve(l.props.field,time),l.props.valueMode,state.launchHeight),launchHeight:state.launchHeight,sample:(field,t=time)=>resolve(field,t)});}
+    try {plugin.render(ctx,{width,height,props:l.props,time,videoTime:source.currentTime,series:inRange?state.series:null,value:referenceValue(resolve(l.props.field,time),l.props.valueMode,state.launchHeight),launchHeight:state.launchHeight,sample:(field,t=time)=>resolve(field,t)});}
     catch(error){if(!paintErrors.has(l.type)){paintErrors.add(l.type);notice(`Plugin ${l.type}: ${error.message}`,true);}}
     ctx.restore();
     if(state.guides&&!exporting&&l.id===state.selected){ctx.save();ctx.strokeStyle='#b9ef63';ctx.lineWidth=Math.max(1,w/600);ctx.setLineDash([5,4]);ctx.strokeRect(x,y,width,height);ctx.setLineDash([]);for(const [a,b] of [[x,y],[x+width,y],[x,y+height],[x+width,y+height]]){ctx.fillStyle='#b9ef63';ctx.fillRect(a-3,b-3,6,6);}ctx.restore();}
   }
-  $('timecode').innerHTML=`${timecode(video.currentTime)} <span>/ ${timecode(video.duration)}</span>`;$('scrub').value=video.currentTime;
+  $('timecode').innerHTML=`${timecode(source.currentTime)} <span>/ ${timecode(source.duration)}</span>`;$('scrub').value=source.currentTime;
   $('syncReadout').textContent=`CSV ${time.toFixed(3)} s · ${state.sync.rate}×`;$('sampleState').textContent=!state.series?'NO DATA':inRange?'● DATA IN RANGE':'○ OUTSIDE DATA RANGE';
   if(!$('nodesPanel').hidden)for(const output of $('nodeList').querySelectorAll('[data-node-value]')){const v=resolve('node:'+output.dataset.nodeValue,time);output.textContent=v==null?'—':typeof v==='number'?v.toFixed(3):String(v);}
 }
-function loop() {draw();requestAnimationFrame(loop);}requestAnimationFrame(loop);
+function loop() {if(exportRender){draw(exportRender.video,exportRender.canvas);ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(exportRender.canvas,0,0,canvas.width,canvas.height);}else draw();requestAnimationFrame(loop);}requestAnimationFrame(loop);
 video.addEventListener('play',()=>{$('play').textContent='Ⅱ';});video.addEventListener('pause',()=>{$('play').textContent='▶';});
 async function togglePlay() {if(!video.src)return;if(video.paused){if(video.currentTime>=video.duration)video.currentTime=0;await video.play();}else video.pause();}
 $('play').onclick=action(togglePlay);$('back').onclick=()=>{video.pause();video.currentTime=Math.max(0,video.currentTime-1/60);};$('forward').onclick=()=>{video.pause();video.currentTime=Math.min(video.duration||0,video.currentTime+1/60);};
@@ -194,34 +196,64 @@ $('projectFile').onchange=action(async e=>{
   state.pendingMapping=p.timeColumn?{column:p.timeColumn,unit:p.timeUnit}:null;
   if(p.csv?.url){const response=await fetch(p.csv.url);if(!response.ok)throw new Error('Saved CSV is unavailable.');await loadCSV(await response.text(),p.csv.name,p.csv.url);$('csvSelect').value=p.csv.url;}
   else {state.csv=null;state.series=null;state.csvName=p.csv?.name||'';state.csvURL='';$('csvSelect').value='';$('csvMeta').textContent=`Reimport ${state.csvName||'a CSV'}`;$('dataClip').textContent='Reattach telemetry';}
-  if(p.video?.url){await loadVideo(p.video.url,p.video.name);$('videoSelect').value=p.video.url;}else {video.pause();video.removeAttribute('src');video.load();state.videoURL='';state.videoName=p.video?.name||'';canvas.classList.remove('loaded');$('emptyState').hidden=false;$('videoMeta').textContent=`Reimport ${state.videoName||'a video'}`;}
+  if(p.video?.url){await loadVideo(p.video.url,p.video.name);$('videoSelect').value=p.video.url;}else {video.pause();video.removeAttribute('src');video.load();state.videoURL='';state.videoSources=null;state.videoName=p.video?.name||'';canvas.classList.remove('loaded');$('emptyState').hidden=false;$('videoMeta').textContent=`Reimport ${state.videoName||'a video'}`;}
   state.nodes=p.nodes||[];state.layers=p.layers;state.sync=p.sync;state.launchHeight=p.launchHeight??0;state.launchField=p.launchField||'baro_height';updateLaunchUI();state.timeColumn=p.timeColumn;state.timeUnit=p.timeUnit;state.interpolation=p.interpolation==='hold'?'hold':'linear';
   if(state.csv){state.series=buildSeries(state.csv,state.timeColumn,state.timeUnit);updateDataUI();state.pendingMapping=null;}
   state.selected=state.layers[0]?.id;updateSyncUI();renderLayers();renderInspector();notice('Project opened'+(!p.video?.url||!p.csv?.url?' · reattach imported media to continue.':'.'));
 });
 
 $('export').onclick=action(async()=>{
-  if(exporting){recorder?.stop();return;}
+  if(exporting){if(recorder?.state==='recording')recorder.stop();return;}
   if(!video.src||!Number.isFinite(video.duration)||video.readyState<2)throw new Error('Load a playable video before exporting.');
+  const sources=state.videoSources;
+  if(!sources?.originalURL)throw new Error('The full-resolution original is missing. Import the original video or restore it beside its preview copy.');
   if(!canvas.captureStream||typeof MediaRecorder==='undefined')throw new Error('Video export requires a browser with MediaRecorder support, such as Chrome.');
   const mime=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m));if(!mime)throw new Error('This browser does not support WebM recording.');
-  const previous={time:video.currentTime,rate:video.playbackRate,paused:video.paused};video.pause();
-  let stream, finished=false, chunks=[], failed=false;
-  const cleanup=()=>{if(finished)return;finished=true;exporting=false;document.body.classList.remove('exporting');$('export').textContent='↗ Export video';video.removeEventListener('ended',ended);video.removeEventListener('error',onVideoError);video.pause();if(stream)for(const track of stream.getVideoTracks())track.stop();video.playbackRate=previous.rate;video.currentTime=previous.time;recorder=null;if(!previous.paused)video.play().catch(()=>{});};
+  const wasPaused=video.paused;video.pause();
+  const exportVideo=document.createElement('video');exportVideo.playsInline=true;exportVideo.preload='auto';exportVideo.hidden=true;document.body.append(exportVideo);
+  const exportCanvas=document.createElement('canvas');
+  let stream,context,finished=false,chunks=[],failed=false,settings;
+  exporting=true;document.body.classList.add('exporting');$('export').disabled=true;$('export').textContent='Preparing original…';$('loadProject').disabled=true;$('saveProject').disabled=true;
+  const cleanup=()=>{
+    if(finished)return;finished=true;exportRender=null;exporting=false;
+    exportVideo.pause();exportVideo.removeAttribute('src');exportVideo.load();exportVideo.remove();
+    if(stream)for(const track of stream.getTracks())track.stop();
+    if(context)context.close().catch(()=>{});
+    recorder=null;document.body.classList.remove('exporting');$('export').disabled=false;$('export').textContent='↗ Export video';$('loadProject').disabled=false;$('saveProject').disabled=false;
+    $('resolution').textContent=`${canvas.width} × ${canvas.height}`;
+    if(!wasPaused)video.play().catch(()=>{});
+  };
   const ended=()=>{if(recorder?.state==='recording')recorder.stop();};
-  const onVideoError=()=>{failed=true;notice('Video decoding failed during export.',true);ended();};
   try{
-    // Create the graph on the user gesture so browsers can enable audio.
-    if(!audioContext){audioContext=new AudioContext();const source=audioContext.createMediaElementSource(video);audioDestination=audioContext.createMediaStreamDestination();source.connect(audioDestination);source.connect(audioContext.destination);}
-    await audioContext.resume();
-    if(video.currentTime!==0){await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{video.removeEventListener('seeked',seeked);reject(new Error('Could not seek to the start of the video.'));},10000);function seeked(){clearTimeout(timer);resolve();}video.addEventListener('seeked',seeked,{once:true});video.currentTime=0;});}
-    video.playbackRate=1;exporting=true;document.body.classList.add('exporting');$('export').textContent='■ Stop & save';draw();
-    stream=canvas.captureStream(30);for(const track of audioDestination.stream.getAudioTracks())stream.addTrack(track);
-    recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:8000000});
+    context=new AudioContext();await context.resume();
+    let original={url:sources.originalURL,fps:30};
+    if(sources.workspaceOriginal){
+      notice('Preparing the full-resolution original. The first export of HEVC footage may take a few minutes.');
+      const response=await fetch('/api/export-source',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:sources.workspaceOriginal})});
+      const result=await response.json();if(!response.ok)throw new Error(result.error||'Could not prepare original footage.');original=result;
+    }
+    await new Promise((resolve,reject)=>{
+      const controller=new AbortController(),timer=setTimeout(()=>finish(new Error('The original video took too long to load.')),60000);
+      function finish(error){clearTimeout(timer);controller.abort();error?reject(error):resolve();}
+      exportVideo.addEventListener('loadeddata',()=>finish(),{once:true,signal:controller.signal});
+      exportVideo.addEventListener('error',()=>finish(new Error('This browser cannot decode the original. Put the original in the workspace and select it there to enable full-resolution compatibility preparation.')),{once:true,signal:controller.signal});
+      exportVideo.src=original.url;exportVideo.load();
+    });
+    if(original.width&&(exportVideo.videoWidth!==original.width||exportVideo.videoHeight!==original.height))throw new Error('Original dimensions do not match the export source. Export stopped to avoid reduced-resolution output.');
+    settings=exportSettings(exportVideo.videoWidth,exportVideo.videoHeight,original.fps);
+    exportCanvas.width=settings.width;exportCanvas.height=settings.height;
+    const source=context.createMediaElementSource(exportVideo),destination=context.createMediaStreamDestination(),gain=context.createGain();
+    gain.gain.value=video.muted?0:video.volume;source.connect(gain);gain.connect(destination);gain.connect(context.destination);
+    exportRender={video:exportVideo,canvas:exportCanvas};draw(exportVideo,exportCanvas);
+    stream=exportCanvas.captureStream(settings.frameRate);for(const track of destination.stream.getAudioTracks())stream.addTrack(track);
+    recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:settings.bitrate});
     recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
     recorder.onerror=e=>{failed=true;notice(`Export failed: ${e.error?.message||'recording error'}`,true);cleanup();};
-    recorder.onstop=()=>{if(!failed&&chunks.length){download(new Blob(chunks,{type:mime}),'flight-overlay.webm');notice(video.ended?'Video exported.':'Partial video exported.');}cleanup();};
-    video.addEventListener('ended',ended);video.addEventListener('error',onVideoError);recorder.start(1000);await video.play();notice('Exporting in real time at 30 fps. Keep this tab visible; Stop & save exports a partial clip.');
+    recorder.onstop=()=>{if(!failed&&chunks.length){download(new Blob(chunks,{type:mime}),'flight-overlay.webm');notice(`${exportVideo.ended?'Video':'Partial video'} exported at ${settings.width} × ${settings.height}.`);}cleanup();};
+    exportVideo.addEventListener('ended',ended);
+    exportVideo.addEventListener('error',()=>{failed=true;notice('Original video decoding failed during export.',true);ended();});
+    $('export').disabled=false;$('export').textContent='■ Stop & save';$('resolution').textContent=`EXPORT ${settings.width} × ${settings.height}`;
+    recorder.start(1000);await exportVideo.play();notice(`Exporting original at ${settings.width} × ${settings.height}, ${settings.frameRate.toFixed(2)} fps. Keep this tab visible.`);
   }catch(error){failed=true;if(recorder?.state==='recording')recorder.stop();cleanup();throw error;}
 });
 

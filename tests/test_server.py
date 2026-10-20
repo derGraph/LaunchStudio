@@ -6,6 +6,7 @@ from urllib.request import Request, urlopen
 from http.server import ThreadingHTTPServer
 from server import Handler
 from pathlib import Path
+from unittest.mock import patch
 
 
 class ServerTest(unittest.TestCase):
@@ -22,7 +23,7 @@ class ServerTest(unittest.TestCase):
         cls.server.server_close()
 
     def test_app_and_modules(self):
-        for path in ['/', '/app.js', '/data.js', '/plugins.js', '/style.css']:
+        for path in ['/', '/app.js', '/data.js', '/plugins.js', '/style.css', '/media.js', '/chart.js', '/rendering.js']:
             with urlopen(self.url + path) as r:
                 self.assertEqual(r.status, 200)
                 self.assertGreater(len(r.read()), 50)
@@ -57,6 +58,24 @@ class ServerTest(unittest.TestCase):
         with self.assertRaises(HTTPError) as error:
             urlopen(Request(self.url + '/media/.git/HEAD', method='HEAD'))
         self.assertEqual(error.exception.code, 404)
+
+    def test_export_source_endpoint(self):
+        result = {'name': 'clip.mp4', 'url': '/media/clip.mp4', 'width': 3840, 'height': 2160, 'fps': 60}
+        with patch('server.prepare_export', return_value=result) as prepare:
+            request = Request(self.url + '/api/export-source', data=b'{"name":"clip.mp4"}', headers={'Content-Type':'application/json'})
+            with urlopen(request) as response:
+                self.assertEqual(json.load(response), result)
+            self.assertEqual(prepare.call_args.args[1], 'clip.mp4')
+        for path in ['/export-media/../server.py', '/export-media/not-a-cache-key.mp4']:
+            with self.assertRaises(HTTPError) as error:
+                urlopen(self.url + path)
+            self.assertEqual(error.exception.code, 404)
+
+    def test_export_rejects_invalid_requests(self):
+        for body in [b'{}', b'[]', b'{"name":"../private.mp4"}', b'not json']:
+            with self.assertRaises(HTTPError) as error:
+                urlopen(Request(self.url + '/api/export-source', data=body))
+            self.assertEqual(error.exception.code, 400)
 
 
 if __name__ == '__main__':
