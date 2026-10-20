@@ -1,5 +1,5 @@
 import {parseCSV, buildSeries, sample, dataTime} from './data.js';
-import {registry, registerOverlay} from './plugins.js';
+import {registry, registerOverlay, migrateLegacyOverlays} from './plugins.js';
 import {operations, validateNodes, createEvaluator, parseEnumMappings, ensureGroundHeightNode, migrateHeightReferences} from './nodes.js';
 import {fillOverlayBackground} from './rendering.js';
 import {createChartRangeProvider} from './chart.js';
@@ -19,7 +19,7 @@ function getChartRangeProvider(resolve) {
   return chartRangeProvider;
 }
 let media = [], videoObjectURL, csvGeneration = 0, videoGeneration = 0, recorder = null, exporting = false, toastTimer, pluginURLs = [], paintErrors = new Set();
-const icons = {metric:'▤', text:'T', gauge:'◒', sparkline:'⌁', chart:'▥'};
+const icons = {metric:'▤', text:'T', gauge:'◒', sparkline:'⌁'};
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const timecode = t => {t=Number.isFinite(t)?Math.max(0,t):0;return `${String(Math.floor(t/60)).padStart(2,'0')}:${(t%60).toFixed(3).padStart(6,'0')}`;};
 function notice(text, error=false) { $('toast').textContent=text; $('toast').style.background=error?'#f0c0b5':'#e3eddd'; $('toast').classList.add('show'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>$('toast').classList.remove('show'),5000); $('status').textContent=text; }
@@ -52,7 +52,7 @@ function renderInspector() {
   const l=selected(), host=$('inspector');$('inspectorEmpty').hidden=!!l;
   if(!l){host.innerHTML='';return;}
   const plugin=registry.get(l.type);
-  host.innerHTML=`<div class="property-heading"><span class="layer-symbol">${icons[l.type]||'◇'}</span><div><strong>${esc(plugin.label)}</strong><small>OVERLAY ELEMENT</small></div></div>${control({key:'name',label:'Layer name',type:'text'},'layer',l.name)}<div class="section-title">CONTENT</div>${plugin.controls.map(c=>control(c,'props',l.props[c.key]??plugin.defaults?.[c.key])).join('')}${['chart','sparkline'].includes(l.type)?'<button id="useGroundHeight" class="wide">Use height above ground</button>':''}<div class="section-title spaced">POSITION & SIZE <span>% OF FRAME</span></div><div class="property-grid">${[{key:'x',label:'X position',min:0,max:99},{key:'y',label:'Y position',min:0,max:99},{key:'w',label:'Width',min:5,max:100},{key:'h',label:'Height',min:3,max:100}].map(c=>control({...c,type:'number',step:.1},'layer',Math.round(l[c.key]*1000)/10)).join('')}</div><div class="section-title spaced">APPEARANCE</div><div class="property-grid">${control({key:'color',label:'Accent color',type:'color'},'props',l.props.color)}${control({key:'background',label:'Background',type:'color'},'props',l.props.background)}</div>${control({key:'backgroundOpacity',label:'Background opacity (0 = transparent)',type:'number',min:0,max:1,step:.05},'layer',l.backgroundOpacity??1)}<label class="check-label"><input id="transparentBackground" type="checkbox" ${(l.backgroundOpacity??1)===0?'checked':''}>Transparent background</label>${control({key:'opacity',label:'Opacity',type:'number',min:0,max:1,step:.05},'layer',l.opacity)}<label class="check-label"><input id="layerVisible" type="checkbox" ${l.visible?'checked':''}>Visible in preview & export</label><div class="actions-row"><button id="moveBack">↓ Back</button><button id="moveFront">↑ Front</button></div><div class="actions-row"><button id="duplicate">Duplicate</button><button id="deleteLayer" class="danger">Delete</button></div>`;
+  host.innerHTML=`<div class="property-heading"><span class="layer-symbol">${icons[l.type]||'◇'}</span><div><strong>${esc(plugin.label)}</strong><small>OVERLAY ELEMENT</small></div></div>${control({key:'name',label:'Layer name',type:'text'},'layer',l.name)}<div class="section-title">CONTENT</div>${plugin.controls.map(c=>control(c,'props',l.props[c.key]??plugin.defaults?.[c.key])).join('')}${l.type==='sparkline'?'<button id="useGroundHeight" class="wide">Use height above ground</button>':''}<div class="section-title spaced">POSITION & SIZE <span>% OF FRAME</span></div><div class="property-grid">${[{key:'x',label:'X position',min:0,max:99},{key:'y',label:'Y position',min:0,max:99},{key:'w',label:'Width',min:5,max:100},{key:'h',label:'Height',min:3,max:100}].map(c=>control({...c,type:'number',step:.1},'layer',Math.round(l[c.key]*1000)/10)).join('')}</div><div class="section-title spaced">APPEARANCE</div><div class="property-grid">${control({key:'color',label:'Accent color',type:'color'},'props',l.props.color)}${control({key:'background',label:'Background',type:'color'},'props',l.props.background)}</div>${control({key:'backgroundOpacity',label:'Background opacity (0 = transparent)',type:'number',min:0,max:1,step:.05},'layer',l.backgroundOpacity??1)}<label class="check-label"><input id="transparentBackground" type="checkbox" ${(l.backgroundOpacity??1)===0?'checked':''}>Transparent background</label>${control({key:'opacity',label:'Opacity',type:'number',min:0,max:1,step:.05},'layer',l.opacity)}<label class="check-label"><input id="layerVisible" type="checkbox" ${l.visible?'checked':''}>Visible in preview & export</label><div class="actions-row"><button id="moveBack">↓ Back</button><button id="moveFront">↑ Front</button></div><div class="actions-row"><button id="duplicate">Duplicate</button><button id="deleteLayer" class="danger">Delete</button></div>`;
   host.querySelectorAll('[data-prop]').forEach(input=>input.oninput=()=>{
     const target=input.dataset.group==='props'?l.props:l,key=input.dataset.prop;
     if(input.type==='number') {
@@ -99,9 +99,8 @@ function addNode() {state.nodes.push({id:crypto.randomUUID(),name:`Calculation $
 $('addNode').onclick=addNode;$('addNodeBottom').onclick=addNode;
 function addLayer(type, props={}) {
   const p=registry.get(type);const l={id:crypto.randomUUID(),type,name:p.label,x:.06,y:.08+(state.layers.length%5)*.15,w:.42,h:.115,opacity:1,backgroundOpacity:1,visible:true,props:{color:'#b9ef63',background:'#101c22',...p.defaults,...props}};
-  if(type==='chart'&&!Object.hasOwn(props,'field')){l.props.field='node:'+groundHeightNode().id;l.props.label='HEIGHT ABOVE GROUND';}
   if(l.props.field&&!fieldNames().includes(l.props.field))l.props.field=fieldNames()[0]||l.props.field;
-  if(type==='text'){l.w=.7;l.h=.06;} if(type==='sparkline'){l.w=.6;l.h=.14;} if(type==='chart'){l.w=.85;l.h=.25;}
+  if(type==='text'){l.w=.7;l.h=.06;} if(type==='sparkline'){l.w=.6;l.h=.14;}
   constrain(l);state.layers.push(l);state.selected=l.id;renderLayers();renderInspector();$('addDialog').close();setTab('element');return l;
 }
 function showAdd() {$('pluginChoices').innerHTML=[...registry.values()].map(p=>`<button class="plugin-choice" data-type="${esc(p.type)}"><strong>${icons[p.type]||'◇'} &nbsp; ${esc(p.label)}</strong><small>${esc(p.description||'Custom overlay element')}</small></button>`).join('');$('pluginChoices').querySelectorAll('button').forEach(b=>b.onclick=()=>addLayer(b.dataset.type));if(!$('addDialog').open)$('addDialog').showModal();}
@@ -201,6 +200,7 @@ $('loadProject').onclick=()=>$('projectFile').click();
 function validateProject(p) {
   validateNodes(p.nodes||[]);
   if(p.version!==1||!Array.isArray(p.layers)||p.layers.length>200||!p.sync||!['videoAnchor','dataAnchor','rate'].every(k=>Number.isFinite(p.sync[k]))||p.sync.rate<=0)throw new Error('Invalid or unsupported project file.');
+  migrateLegacyOverlays(p.layers);
   if(p.launchHeight!=null&&!Number.isFinite(p.launchHeight))throw new Error('Invalid launch height.');
   for(const l of p.layers){if(!registry.has(l.type))throw new Error(`Load the "${l.type}" plugin before opening this project.`);if(!l.props||typeof l.props!=='object'||typeof l.name!=='string'||typeof l.id!=='string'||!['x','y','w','h','opacity'].every(k=>Number.isFinite(l[k])))throw new Error('Invalid overlay in project.');if(l.backgroundOpacity!=null&&!Number.isFinite(l.backgroundOpacity))throw new Error('Invalid background opacity.');l.backgroundOpacity=Math.max(0,Math.min(1,l.backgroundOpacity??1));constrain(l);l.opacity=Math.max(0,Math.min(1,l.opacity));for(const key of ['color','background'])if(!/^#[0-9a-f]{6}$/i.test(l.props[key]))throw new Error('Invalid overlay color.');}
   if(new Set(p.layers.map(l=>l.id)).size!==p.layers.length)throw new Error('Duplicate layer identifiers.');

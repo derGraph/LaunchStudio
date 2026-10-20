@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {chartWindow,renderChart,createChartRangeProvider} from '../web/chart.js';
-import {registry} from '../web/plugins.js';
+import {registry,migrateLegacyOverlays} from '../web/plugins.js';
 import {fillOverlayBackground} from '../web/rendering.js';
 
 const props={field:'altitude',window:10,markerPosition:75,scale:'auto',label:'Altitude',unit:'m',color:'#b9ef63',markerColor:'#ffffff'};
@@ -65,8 +65,8 @@ test('fixed ranges place zero accurately and do not fake a baseline outside the 
     if(expected!==null)assert.equal(labels[0][3],expected+4);
   }
 });
-test('existing signal traces and charts draw current time at the exact center',()=>{
-  for(const type of ['chart','sparkline'])for(const time of [0,2,50]){
+test('signal traces draw current time at the exact center',()=>{
+  for(const type of ['sparkline'])for(const time of [0,2,50]){
     const {ctx,calls}=drawingContext();
     registry.get(type).render(ctx,{width:500,height:200,props:{field:'acc_y',label:'Old saved trace',window:5,color:'#aaff00'},time,sample:()=>null});
     assert.ok(calls.some(c=>c[0]==='moveTo'&&c[1]===250&&c[2]===50));
@@ -98,4 +98,16 @@ test('calculated range covers dependency timestamps, is cached, and refreshes fo
   getRange('node:scaled');assert.equal(calls,count);
   const changed=createChartRangeProvider(series,nodes,(_field,t)=>(t===3?10:1)*3);
   assert.deepEqual(changed('node:scaled'),{min:0,max:30});
+});
+
+test('retired scrolling charts migrate to signal traces while preserving settings',()=>{
+  const layers=[{id:'a',type:'chart',name:'Scrolling chart',x:.2,y:.3,w:.85,h:.25,opacity:.7,backgroundOpacity:0,visible:true,props:{field:'node:height-above-ground',window:12,scale:'fixed',min:-10,max:50,color:'#123456'}},{id:'b',type:'chart',name:'My altitude plot',props:{field:'baro_height'}},{id:'c',type:'metric',name:'Altitude',props:{field:'baro_height'}}];
+  const before=structuredClone(layers);
+  migrateLegacyOverlays(layers);
+  assert.equal(registry.has('chart'),false);
+  assert.deepEqual(layers[0],{...before[0],type:'sparkline',name:'Signal trace'});
+  assert.deepEqual(layers[1],{...before[1],type:'sparkline'});
+  assert.deepEqual(layers[2],before[2]);
+  const once=structuredClone(layers);migrateLegacyOverlays(layers);assert.deepEqual(layers,once);
+  assert.ok(layers.every(layer=>registry.has(layer.type)));
 });

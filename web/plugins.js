@@ -16,12 +16,6 @@ const field = {key:'field', label:'CSV field', type:'field'};
 const precision = {key:'precision', label:'Decimal places', type:'number', min:0, max:6, step:1};
 const label = {key:'label', label:'Label', type:'text'};
 const unit = {key:'unit', label:'Unit', type:'text'};
-registerOverlay({
-  type:'chart',label:'Scrolling chart',description:'Data scrolling beneath a fixed current-time marker',
-  defaults:{field:'baro_height',label:'ALTITUDE',unit:'m',window:10,markerColor:'#ffffff',scale:'auto',min:0,max:100},
-  controls:[field,label,unit,{key:'window',label:'Visible time span (CSV seconds)',type:'number',min:.1,max:3600,step:.1},{key:'markerColor',label:'Marker color',type:'color'},{key:'scale',label:'Vertical scale',type:'select',options:[{value:'auto',label:'Automatic · entire recording'},{value:'fixed',label:'Fixed range'}]},{key:'min',label:'Minimum (fixed range)',type:'number',step:.1},{key:'max',label:'Maximum (fixed range)',type:'number',step:.1}],
-  render:renderChart,
-});
 function valueText(value, p) { return value == null ? '—' : typeof value === 'number' ? value.toFixed(Math.min(6,Math.max(0,Number(p.precision)||0))) : String(value); }
 registerOverlay({type:'metric', label:'Metric card', description:'A live value with label and unit', defaults:{label:'ALTITUDE', field:'baro_height', unit:'m', precision:1}, controls:[field,label,unit,precision],
   render(ctx, {width:w,height:h,props:p,value}) {
@@ -39,10 +33,18 @@ registerOverlay({type:'gauge',label:'Progress gauge',description:'A value within
   const ratio = value == null || p.max <= p.min ? 0 : Math.max(0,Math.min(1,(Number(value)-p.min)/(p.max-p.min)));
   ctx.fillStyle=p.color; ctx.fillRect(w*.08,h*.77,w*.84*ratio,h*.06);
 }});
-// Keep saved signal-trace layers compatible while using the same axes and playhead.
+// Signal trace is the single built-in graph overlay.
 registerOverlay({
   type:'sparkline',label:'Signal trace',description:'A scrolling signal with a zero baseline and centered current-time line',
-  defaults:{...registry.get('chart').defaults,field:'acc_y',label:'ACCELERATION',unit:'',window:5},
-  controls:registry.get('chart').controls,
+  defaults:{field:'acc_y',label:'ACCELERATION',unit:'',window:5,markerColor:'#ffffff',scale:'auto',min:0,max:100},
+  controls:[field,label,unit,{key:'window',label:'Visible time span (CSV seconds)',type:'number',min:.1,max:3600,step:.1},{key:'markerColor',label:'Marker color',type:'color'},{key:'scale',label:'Vertical scale',type:'select',options:[{value:'auto',label:'Automatic · entire recording'},{value:'fixed',label:'Fixed range'}]},{key:'min',label:'Minimum (fixed range)',type:'number',step:.1},{key:'max',label:'Maximum (fixed range)',type:'number',step:.1}],
   render:renderChart,
 });
+
+export function migrateLegacyOverlays(layers) {
+  for(const layer of layers){
+    if(layer?.type!=='chart')continue;
+    layer.type='sparkline';
+    if(layer.name==='Scrolling chart')layer.name='Signal trace';
+  }
+}

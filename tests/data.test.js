@@ -35,7 +35,7 @@ test('launch reference subtracts altitude without changing raw measurements',()=
   assert.equal(referenceValue(230,'launch',241.42),230-241.42);
 });
 test('plugins can register renderers and reject invalid or duplicate definitions',()=>{
-  assert.deepEqual([...registry.keys()],['chart','metric','text','gauge','sparkline']);
+  assert.deepEqual([...registry.keys()],['metric','text','gauge','sparkline']);
   const p={type:'test-overlay',label:'Test',defaults:{},controls:[],render(){}};registerOverlay(p);assert.equal(registry.get(p.type),p);
   assert.throws(()=>registerOverlay(p));assert.throws(()=>registerOverlay({type:'invalid'}));
   for(const type of ['metric','gauge'])assert.ok(registry.get(type).controls.every(c=>c.key!=='valueMode'));

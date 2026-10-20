@@ -26,7 +26,7 @@ These `.browser.mp4` copies preserve audio and approximate clip timing, with 30 
 
 ## Edit an overlay
 
-1. Add a metric card, text label, progress gauge, signal trace, or scrolling chart.
+1. Add a metric card, text label, progress gauge, or signal trace.
 2. Select its CSV field or calculation output in the Element inspector.
 3. Change labels, units, precision, colors, opacity, position, and size. Position and size are percentages of the video frame, so projects work across resolutions.
 4. Drag an element directly on the preview to move it. Duplicate, hide, delete, and reorder layers in the GUI; the last layer appears in front.
@@ -34,11 +34,13 @@ These `.browser.mp4` copies preserve audio and approximate clip timing, with 30 
 
 In **Element → Appearance**, enable **Transparent background**, or set **Background opacity** between 0 and 1 for a translucent panel. This affects only the panel fill; text, chart lines, and gauges retain their own layer opacity. The setting applies in preview and export and is saved in the project. Older projects retain their opaque backgrounds.
 
-## Scrolling chart
+## Signal trace
 
-Choose **Add overlay → Scrolling chart** and select a CSV field or numeric calculation. A fixed **NOW** line marks the current synchronized CSV time while the data scrolls beneath it. The NOW line stays at the center of the plot, including for existing projects. A 10-second window shows 5 seconds of history and 5 seconds ahead. Adjust the visible time span, marker color, units, and vertical scale in the inspector. The time axis shows seconds relative to NOW. Seeking and slow-motion synchronization use the same CSV time mapping as other overlays.
+Choose **Add overlay → Signal trace** and select a CSV field or numeric calculation. A fixed **NOW** line marks the current synchronized CSV time while the data scrolls beneath it. The NOW line stays at the center of the plot, including for existing projects. A 10-second window shows 5 seconds of history and 5 seconds ahead. Adjust the visible time span, marker color, units, and vertical scale in the inspector. The time axis shows seconds relative to NOW. Seeking and slow-motion synchronization use the same CSV time mapping as other overlays.
 
-Both Scrolling chart and existing Signal trace overlays use the same centered current-time line, labeled with the current CSV time. A dashed horizontal line explicitly marks value zero. Automatic vertical scaling uses one cached range for the entire recording, including zero, so the axes and baseline stay still during playback and seeking. Calculated fields use their inputs’ recorded timestamps to determine the range. Chart samples are anchored to the CSV clock so the trace scrolls without being resampled differently every frame; a fixed minimum and maximum keep the scale steady. If a fixed range has maximum ≤ minimum, the chart falls back to automatic scaling. Missing and nonnumeric samples create gaps, while the NOW marker remains visible. Combine the chart with a transparent background to draw directly over the footage.
+Signal trace uses a centered current-time line, labeled with the current CSV time. A dashed horizontal line explicitly marks value zero. Automatic vertical scaling uses one cached range for the entire recording, including zero, so the axes and baseline stay still during playback and seeking. Calculated fields use their inputs’ recorded timestamps to determine the range. Chart samples are anchored to the CSV clock so the trace scrolls without being resampled differently every frame; a fixed minimum and maximum keep the scale steady. If a fixed range has maximum ≤ minimum, the chart falls back to automatic scaling. Missing and nonnumeric samples create gaps, while the NOW marker remains visible. Combine the chart with a transparent background to draw directly over the footage.
+
+Saved projects containing the retired Scrolling chart overlay automatically load those layers as Signal traces, preserving their data sources, appearance, position, size, and scale settings.
 
 ## Synchronize data
 
@@ -64,7 +66,7 @@ In **Data & sync → Launch height**, choose a numeric altitude field and either
 height above launch = selected field − launch height
 ```
 
-The node is calculation-only and does not create a visible video element. Its output appears as **ƒ Height above ground** in every overlay source selector and can feed other calculation nodes. New scrolling charts use it by default; existing graphs have a **Use height above ground** button. Set the graph unit to match your altitude data. Changing the altitude field or launch height updates the shared output and the graph range.
+The node is calculation-only and does not create a visible video element. Its output appears as **ƒ Height above ground** in every overlay source selector and can feed other calculation nodes. Signal traces have a **Use height above ground** button. Set the graph unit to match your altitude data. Changing the altitude field or launch height updates the shared output and the graph range.
 
 This supports both barometric and GPS altitude, including negative heights below the launch-site ground reference. The calculation uses this fixed ground reference, not a terrain map. The separate per-overlay height-reference control has been removed. Older projects migrate those settings to calculation nodes, preserving each overlay’s original altitude source and displayed values. The launch height also remains available as a live parameter for custom calculations.
 
