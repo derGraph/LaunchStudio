@@ -28,6 +28,23 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(r.status, 200)
                 self.assertGreater(len(r.read()), 50)
 
+    def test_offline_export_endpoints(self):
+        with patch('server.EXPORTS') as exports:
+            exports.start.return_value = {'id': 'job', 'frames': 12}
+            exports.frame.return_value = {'frames': 1}
+            exports.finish.return_value = {'url': '/export-media/result.mp4'}
+            exports.cancel.return_value = {'cancelled': True}
+            exports.upload.return_value = {'name': 'imported.mp4'}
+            for route, body in [('start', {'name': 'source.mp4', 'muted': True}), ('finish', {'id': 'job'}), ('cancel', {'id': 'job'})]:
+                with urlopen(Request(self.url + '/api/render/' + route, data=json.dumps(body).encode())) as response:
+                    self.assertEqual(response.status, 200)
+            exports.start.assert_called_once_with('source.mp4', True)
+            with urlopen(Request(self.url + '/api/render/frame', data=b'png-data', headers={'X-Export-ID': 'job', 'X-Frame-Index': '0'})) as response:
+                self.assertEqual(json.load(response), {'frames': 1})
+            exports.frame.assert_called_once_with('job', 0, b'png-data')
+            with urlopen(Request(self.url + '/api/render/upload', data=b'video', headers={'X-Video-Name': 'source.mp4'})) as response:
+                self.assertEqual(json.load(response), {'name': 'imported.mp4'})
+
     def test_media_inventory(self):
         with urlopen(self.url + '/api/media') as r:
             media = json.load(r)

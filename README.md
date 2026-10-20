@@ -1,10 +1,10 @@
 # Telemetry Studio
 
-A local video overlay editor for flight footage and CSV telemetry. Python serves the app and streams media; the browser handles playback, calculations, composition, and export. No dependencies, accounts, or cloud uploads are required.
+A local video overlay editor for flight footage and CSV telemetry. Python serves the app and streams media; the browser handles playback, calculations, and overlay rendering. FFmpeg composites and encodes exports locally; no accounts or cloud uploads are required.
 
 ## Run
 
-Requires Python 3.10+ and a modern browser. Chrome is recommended for WebM recording.
+Requires Python 3.10+, a modern browser, and FFmpeg/FFprobe with libx265 and libx264 for export.
 
 ```sh
 python3 server.py
@@ -104,13 +104,11 @@ Enum nodes hold the last CSV sample even when the project uses linear interpolat
 
 **Save project** downloads a JSON project containing layers, calculations, synchronization, timestamp mapping, and launch height. **Open project** restores those settings. Workspace media is relinked automatically by filename; files imported using a file picker must be reimported. Load custom plugins before opening projects that use them. The project file stores configuration and references, not copies of video, CSV, or plugin code.
 
-**Export video** uses a separate canvas at the original video's native dimensions. Preview remains capped at a 1280-pixel longest edge and uses a small `.browser.mp4` copy when available. Export never enlarges that preview: it opens the linked original and redraws overlays at full resolution, retaining their relative position, size, and CSV synchronization. The output is a downloadable WebM with audio. Guides are excluded. The original's full duration is used, which may differ slightly from a preview rounded to 30 fps.
+**Export video** renders every overlay frame offline at the original video's native dimensions, then composites it onto the original with FFmpeg. Preview remains capped at a 1280-pixel longest edge and can use a small `.browser.mp4` proxy. Export never uses that proxy. It downloads an MP4: HEVC sources produce HEVC (`hvc1`), other sources produce H.264. The nominal source frame rate is kept as an exact fraction (for example, `30000/1001`), with no 60 fps cap. Variable-rate sources are normalized to that constant cadence. Overlays use CSV time mapped from each output frame's timestamp.
 
-For workspace files, FFprobe reads the original's dimensions and frame rate. HEVC and other unsupported codecs are converted locally to a full-resolution H.264 compatibility copy on the first export. There is no scaling or frame-rate reduction in this preparation step. It can take several minutes; subsequent exports reuse the copy in `.export-cache/`. The compatibility copy is encoded at CRF 18, so this is a high-quality re-encode, not a lossless copy. Changing the original invalidates the cached copy. FFmpeg and FFprobe must be installed for workspace exports.
+Export retains source dimensions and BT.709 color metadata where present, targets the source video bitrate, and copies source audio without re-encoding (unless muted). Pixel format is yuv420p. Actual bitrate and file size vary with the encoded content; this is a re-encode, not a byte-identical copy. Audio must be compatible with MP4, such as AAC in the supplied footage.
 
-Imported originals are exported directly from the selected file at their native dimensions; their browser codec must be supported. If an imported original cannot be decoded, place it in the workspace and select it from the video list to enable compatibility preparation. A standalone preview copy without its original cannot be used for full-resolution export. Projects save the original reference and reconnect its preview automatically.
-
-Recording runs in real time at the original frame rate up to 60 fps for workspace sources; imported files use 30 fps. Keep the tab visible during recording: browser playback, background throttling, and encoder performance can drop frames. **Stop & save** downloads a partial recording. The editor returns to its prior preview position afterward. Large, full-resolution recordings are buffered in browser memory. Frame-accurate offline rendering and MP4 output remain future extensions.
+Imported originals are uploaded only to the local Python server for encoding. Workspace originals are read directly. Transparent PNG overlays are streamed with backpressure, so a slow computer takes longer instead of dropping frames. Keep the editor open until completion. **Cancel export** discards the unfinished video. Completed exports and diagnostic logs are in `.export-cache/`; downloads stream from disk rather than buffering the finished video in browser memory.
 
 ## Overlay plugin interface
 
@@ -144,7 +142,7 @@ The host supplies position, dimensions, visibility, opacity, background, and acc
 
 ## Verification
 
-Preview and export paint on decoded video-frame callbacks where supported, using the frame's media timestamp for telemetry. Older browsers fall back to animation callbacks. Unchanged paused previews do not repaint, and timeline/inspector readouts update at 10 Hz during playback. Signal-trace samples, node evaluators, and fitted Metric-card fonts are cached; changing telemetry or calculation settings refreshes the calculation caches. Export still uses the full-resolution original. Recording remains real-time, so decoding and encoding throughput can still limit export smoothness.
+Preview paints on decoded video-frame callbacks where supported, using the frame's media timestamp for telemetry. Older browsers fall back to animation callbacks. Unchanged paused previews do not repaint, and timeline/inspector readouts update at 10 Hz during playback. Signal-trace samples, node evaluators, and fitted Metric-card fonts are cached; changing telemetry or calculation settings refreshes the calculation caches. Export uses offline frame-by-frame rendering and the full-resolution original. Integration tests deliberately supply frames slower than playback and verify the resulting frame count, timestamps, overlay order, dimensions, HEVC codec, and AAC audio.
 
 Node 22+ runs the data, launch-height, plugin registry, and calculation graph tests:
 

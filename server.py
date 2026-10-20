@@ -6,26 +6,44 @@ import mimetypes
 import re
 import subprocess
 from media_export import prepare_export
+from offline_export import OfflineExports
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent
+EXPORTS = OfflineExports(ROOT)
 
 
 class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
-        if urlsplit(self.path).path != '/api/export-source':
+        path = urlsplit(self.path).path
+        if path not in ('/api/export-source', '/api/render/upload', '/api/render/start', '/api/render/frame', '/api/render/finish', '/api/render/cancel'):
             self.send_error(404)
             return
         try:
             length = int(self.headers.get('Content-Length', '0'))
-            if not 0 < length <= 4096:
+            if path == '/api/render/upload':
+                result = EXPORTS.upload(unquote(self.headers.get('X-Video-Name', '')), self.rfile, length)
+                self.send_json(result, 200)
+                return
+            if not 0 < length <= (32 * 1024 * 1024 if path == '/api/render/frame' else 4096):
                 raise ValueError('Invalid export request.')
-            request = json.loads(self.rfile.read(length))
-            if not isinstance(request, dict):
-                raise ValueError('Invalid export request.')
-            result = prepare_export(ROOT, request.get('name'))
+            payload = self.rfile.read(length)
+            if path == '/api/render/frame':
+                result = EXPORTS.frame(self.headers.get('X-Export-ID'), int(self.headers.get('X-Frame-Index', '-1')), payload)
+            else:
+                request = json.loads(payload)
+                if not isinstance(request, dict):
+                    raise ValueError('Invalid export request.')
+                if path == '/api/render/start':
+                    result = EXPORTS.start(request.get('name'), bool(request.get('muted')))
+                elif path == '/api/render/finish':
+                    result = EXPORTS.finish(request.get('id'))
+                elif path == '/api/render/cancel':
+                    result = EXPORTS.cancel(request.get('id'))
+                else:
+                    result = prepare_export(ROOT, request.get('name'))
             status = 200
         except (ValueError, TypeError) as error:
             result, status = {'error': str(error)}, 400
@@ -33,6 +51,9 @@ class Handler(SimpleHTTPRequestHandler):
             result, status = {'error': 'FFmpeg and FFprobe are required to prepare original footage for export.'}, 503
         except (OSError, subprocess.SubprocessError):
             result, status = {'error': 'Could not prepare the original video for export. Check the original file and available disk space.'}, 500
+        self.send_json(result, status)
+
+    def send_json(self, result, status):
         body = json.dumps(result).encode()
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
