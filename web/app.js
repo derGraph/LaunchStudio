@@ -321,8 +321,8 @@ async function chooseExportSettings(sources) {
     $('exportMatchBitrate').checked=exportPreferences.bitrate==null;
     $('exportBitrate').value=((exportPreferences.bitrate??info.bitrate)/1e6).toFixed(2);
     $('exportAudio').checked=info.hasAudio&&(exportPreferences.includeAudio??!video.muted);$('exportAudio').disabled=!info.hasAudio;
-    function updateEstimate(){
-      $('exportBitrate').disabled=$('exportMatchBitrate').checked;
+    function updateEstimate(event){
+      if(event?.target===$('exportBitrate'))$('exportMatchBitrate').checked=false;
       if($('exportMatchBitrate').checked)$('exportBitrate').value=(info.bitrate/1e6).toFixed(2);
       const bitrate=$('exportMatchBitrate').checked?info.bitrate:$('exportBitrate').valueAsNumber*1e6;
       $('exportSizeEstimate').textContent=formatFileSize(estimatedExportBytes(info.duration,bitrate,$('exportAudio').checked?info.audioBitrate:0));
