@@ -5,7 +5,7 @@ export function createChartRangeProvider(series, nodes, sample) {
     if(cache.has(field))return cache.get(field);
     let min=0,max=0,found=false;
     const include=value=>{if(typeof value==='number'&&Number.isFinite(value)){min=Math.min(min,value);max=Math.max(max,value);found=true;}};
-    if(field==='parameter:missionTime'){include(0);include(series?.duration||0);}
+    if(field==='parameter:missionTime'){include(sample(field,0));include(sample(field,series?.duration||0));}
     else if(!field?.startsWith('node:'))for(const point of series?.fields[field]||[])include(point.v);
     else {
       const times=new Set([0,series?.duration||0]),visited=new Set();

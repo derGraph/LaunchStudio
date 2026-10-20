@@ -83,11 +83,17 @@ export function validateNodes(nodes) {
 export function createEvaluator(nodes, rawSample, parameters={}) {
   const map=new Map(nodes.map(n=>[n.id,n]));
   const mappings=new Map(nodes.filter(n=>n.operation==='enum').map(n=>[n.id,parseEnumMappings(n.mapping??'')]));
+  // Evaluations receive CSV time. Invert its offset/rate to recover elapsed
+  // video seconds since the video anchor, including for historical chart samples.
+  function missionTime(time) {
+    const value=(time-(parameters.sync?.dataAnchor??0))/(parameters.sync?.rate??1);
+    return Number.isFinite(value)?value:null;
+  }
   return function evaluate(source,time) {
-    if(source==='parameter:missionTime')return Number.isFinite(time)?time:null;
+    if(source==='parameter:missionTime')return missionTime(time);
     if(!source?.startsWith('node:'))return rawSample(source,time);
     const cache=new Map(),active=new Set();
-    function inputValue(input,hold){if(!input)return null;if(input.kind==='constant')return input.value;if(input.kind==='node')return nodeValue(input.value,hold);if(input.kind==='parameter')return input.value==='missionTime'?(Number.isFinite(time)?time:null):(parameters[input.value]??null);return rawSample(input.value,time,hold);}
+    function inputValue(input,hold){if(!input)return null;if(input.kind==='constant')return input.value;if(input.kind==='node')return nodeValue(input.value,hold);if(input.kind==='parameter')return input.value==='missionTime'?missionTime(time):(parameters[input.value]??null);return rawSample(input.value,time,hold);}
     function nodeValue(id,hold=false){
       const cacheKey=id+':'+hold;
       if(cache.has(cacheKey))return cache.get(cacheKey);if(active.has(id))return null;

@@ -12,12 +12,12 @@ const state = {nodes:[],layers:[], selected:null, csv:null, series:null, csvName
 let cancelExport=false;
 let evaluationSeries,evaluationKey,evaluationResolve,chartRangeProvider,chartSample,evaluationRevision=0;
 function evaluator() {
-  const key=JSON.stringify([state.nodes,state.launchHeight,state.interpolation]);
+  const key=JSON.stringify([state.nodes,state.launchHeight,state.interpolation,state.sync]);
   if(!evaluationResolve||evaluationSeries!==state.series||evaluationKey!==key){
     evaluationSeries=state.series;evaluationKey=key;
     evaluationRevision++;
     const series=state.series,interpolation=state.interpolation;
-    evaluationResolve=createEvaluator(state.nodes,(field,t,hold=false)=>series&&t>=0&&t<=series.duration?sample(series.fields[field],t,!hold&&interpolation==='linear'):null,{launchHeight:state.launchHeight});
+    evaluationResolve=createEvaluator(state.nodes,(field,t,hold=false)=>series&&t>=0&&t<=series.duration?sample(series.fields[field],t,!hold&&interpolation==='linear'):null,{launchHeight:state.launchHeight,sync:{...state.sync}});
     chartRangeProvider=createChartRangeProvider(series,state.nodes,evaluationResolve);
     chartSample=cacheSamples(evaluationResolve);
   }

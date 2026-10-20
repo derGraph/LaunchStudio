@@ -4,19 +4,28 @@ import {dataTime} from '../web/data.js';
 import {createEvaluator} from '../web/nodes.js';
 import {createChartRangeProvider,chartWindow} from '../web/chart.js';
 
-test('mission time follows sync anchors and rate in previews and offline export frames',()=>{
-  const evaluate=createEvaluator([],()=>null),sync={videoAnchor:5,dataAnchor:2,rate:.5};
-  assert.equal(evaluate('parameter:missionTime',dataTime(9,sync)),4);
-  for(const frame of [0,1,29,300]){
-    const seconds=frame*1001/30000;
-    assert.equal(evaluate('parameter:missionTime',dataTime(seconds,sync)),(seconds-5)*.5+2);
+const elapsed={id:'elapsed',name:'Elapsed',operation:'add',a:{kind:'parameter',value:'missionTime'},b:{kind:'constant',value:1}};
+test('mission time is video seconds since its anchor regardless of CSV anchor or sync rate',()=>{
+  for(const sync of [
+    {videoAnchor:5,dataAnchor:2,rate:.5},
+    {videoAnchor:5,dataAnchor:40,rate:2},
+    {videoAnchor:12,dataAnchor:0,rate:1},
+  ]){
+    const evaluate=createEvaluator([elapsed],()=>null,{sync});
+    for(const seconds of [0,sync.videoAnchor,sync.videoAnchor+4,1001/30000,300*1001/30000]){
+      const csvTime=dataTime(seconds,sync),expected=seconds-sync.videoAnchor;
+      assert.ok(Math.abs(evaluate('parameter:missionTime',csvTime)-expected)<1e-12);
+      assert.ok(Math.abs(evaluate('node:elapsed',csvTime)-(expected+1))<1e-12);
+    }
+    assert.equal(evaluate('parameter:missionTime',dataTime(sync.videoAnchor,sync)),0);
   }
 });
-test('mission time charts use recording bounds and sample the requested chart time',()=>{
-  const evaluate=createEvaluator([],()=>null);
+test('mission time charts transform historical sample times and recording bounds',()=>{
+  const sync={videoAnchor:5,dataAnchor:20,rate:.5};
+  const evaluate=createEvaluator([],()=>null,{sync});
   const range=createChartRangeProvider({duration:80,fields:{}},[],evaluate);
-  assert.deepEqual(range('parameter:missionTime'),{min:0,max:80});
-  const model=chartWindow(12,{field:'parameter:missionTime',window:10},evaluate,240,range('parameter:missionTime'));
-  assert.equal(model.value,12);
-  assert.ok(model.points.every(p=>p.value===p.t));
+  assert.deepEqual(range('parameter:missionTime'),{min:-40,max:120});
+  const model=chartWindow(22,{field:'parameter:missionTime',window:10},evaluate,240,range('parameter:missionTime'));
+  assert.equal(model.value,4);
+  assert.ok(model.points.every(p=>p.value===(p.t-20)/.5));
 });
