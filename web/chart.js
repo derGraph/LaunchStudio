@@ -1,3 +1,5 @@
+import {fitTextFont} from './rendering.js';
+
 // Cache bounds for the entire recording, rather than changing axes every frame.
 export function createChartRangeProvider(series, nodes, sample) {
   const cache=new Map(),graph=new Map(nodes.map(node=>[node.id,node]));
@@ -54,30 +56,33 @@ export function renderChart(ctx,{width:w,height:h,props:p,time,sample,sampleChar
   const fixed=p.scale==='fixed'&&Number.isFinite(p.min)&&Number.isFinite(p.max)&&p.max>p.min;
   const model=chartWindow(time,p,sampleChart,240,fixed?null:getChartRange?.(p.field)),left=w*.14,right=w*.86,top=h*.25,bottom=h*.78;
   const x=f=>left+(right-left)*f,y=v=>bottom-(v-model.min)/(model.max-model.min)*(bottom-top);
-  ctx.fillStyle=p.color;ctx.font=`600 ${h*.09}px system-ui`;ctx.fillText(p.label||'CHART',w*.06,h*.13,w*.45);
-  ctx.textAlign='right';ctx.fillStyle='#ffffff';ctx.fillText(model.value===null?'—':`${model.value.toFixed(2)} ${p.unit||''}`,right,h*.13,w*.34);
-  ctx.font=`${h*.065}px system-ui`;
+  const label=(text,px,py,size,maxWidth)=>{fitTextFont(ctx,text,size,maxWidth,600);ctx.fillText(text,px,py);};
+  ctx.fillStyle=p.color;label(p.label||'CHART',w*.06,h*.15,h*.105,w*.45);
+  ctx.textAlign='right';ctx.fillStyle='#ffffff';label(model.value===null?'—':`${model.value.toFixed(2)} ${p.unit||''}`,right,h*.15,h*.105,w*.34);
   for(let i=0;i<=2;i++){
     const value=model.min+(model.max-model.min)*i/2,py=y(value);
     if(model.min<=0&&model.max>=0&&Math.abs(py-y(0))<h*.075)continue;
     ctx.strokeStyle='#63778066';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(left,py);ctx.lineTo(right,py);ctx.stroke();
-    ctx.fillStyle='#c1cdd2';ctx.fillText(axisLabel(value),left-w*.02,py+h*.02,w*.11);
+    ctx.fillStyle='#e2eaee';label(axisLabel(value),left-w*.02,py+h*.025,h*.085,w*.11);
   }
   if(model.min<=0&&model.max>=0){
     ctx.save();ctx.strokeStyle='#c1cdd2';ctx.lineWidth=Math.max(1,w/600);ctx.setLineDash([w*.012,w*.008]);
     ctx.beginPath();ctx.moveTo(left,y(0));ctx.lineTo(right,y(0));ctx.stroke();ctx.restore();
-    ctx.fillStyle='#ffffff';ctx.fillText('0',left-w*.02,y(0)+h*.02,w*.11);
+    ctx.fillStyle='#ffffff';label('0',left-w*.02,y(0)+h*.025,h*.085,w*.11);
   }
   ctx.save();ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip();
-  ctx.strokeStyle=p.color;ctx.lineWidth=Math.max(1.5,w/320);ctx.beginPath();let connected=false;
-  for(const point of model.points){if(point.value===null){connected=false;continue;}if(connected)ctx.lineTo(x(point.x),y(point.value));else ctx.moveTo(x(point.x),y(point.value));connected=true;}ctx.stroke();ctx.restore();
+  // Scale stroke widths with the card so they survive downscaled playback.
+  const traceWidth=Math.max(2.5,w/110);
+  ctx.lineCap='round';ctx.lineJoin='round';ctx.beginPath();let connected=false;
+  for(const point of model.points){if(point.value===null){connected=false;continue;}if(connected)ctx.lineTo(x(point.x),y(point.value));else ctx.moveTo(x(point.x),y(point.value));connected=true;}
+  ctx.strokeStyle='#000000cc';ctx.lineWidth=traceWidth+Math.max(2,w/220);ctx.stroke();
+  ctx.strokeStyle=p.color;ctx.lineWidth=traceWidth;ctx.stroke();ctx.restore();
   // The marker is fixed in the frame; only the sampled time window moves.
   const nowX=w/2;
   ctx.beginPath();ctx.moveTo(nowX,top);ctx.lineTo(nowX,bottom);
   ctx.strokeStyle='#00000099';ctx.lineWidth=Math.max(4,w/150);ctx.stroke();
   ctx.strokeStyle=p.markerColor||'#ffffff';ctx.lineWidth=Math.max(2,w/300);ctx.stroke();
   if(model.value!==null&&model.value>=model.min&&model.value<=model.max){ctx.fillStyle=p.markerColor||'#ffffff';ctx.beginPath();ctx.arc(x(model.marker),y(model.value),Math.max(2,w*.006),0,Math.PI*2);ctx.fill();}
-  ctx.font=`600 ${h*.065}px system-ui`;
-  for(const fraction of [0,.5,1]){const offset=(fraction-model.marker)*model.span;ctx.fillStyle='#c1cdd2';ctx.textAlign=fraction===0?'left':fraction===1?'right':'center';ctx.fillText(`${offset>0?'+':''}${offset.toFixed(1)} s`,x(fraction),h*.92);}
+  for(const fraction of [0,.5,1]){const offset=(fraction-model.marker)*model.span;ctx.fillStyle='#e2eaee';ctx.textAlign=fraction===0?'left':fraction===1?'right':'center';label(`${offset>0?'+':''}${offset.toFixed(1)} s`,x(fraction),h*.94,h*.085,w*.3);}
   ctx.textAlign='left';
 }

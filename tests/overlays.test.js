@@ -26,7 +26,7 @@ test('chart centers legacy marker positions and supports fixed scales and missin
 });
 function drawingContext(){
   const calls=[],stack=[];
-  const ctx={globalAlpha:.7,save(){stack.push(this.globalAlpha);},restore(){this.globalAlpha=stack.pop();},fill(){calls.push(['fill',this.globalAlpha]);}};
+  const ctx={globalAlpha:.7,measureText(text){return {width:String(text).length*parseFloat(this.font.split(' ')[1])*.6};},save(){stack.push(this.globalAlpha);},restore(){this.globalAlpha=stack.pop();},fill(){calls.push(['fill',this.globalAlpha]);}};
   for(const method of ['beginPath','moveTo','lineTo','rect','clip','stroke','arc','fillText','setLineDash'])ctx[method]=(...args)=>calls.push([method,...args]);
   return {ctx,calls};
 }
@@ -62,7 +62,7 @@ test('fixed ranges place zero accurately and do not fake a baseline outside the 
     const {ctx,calls}=drawingContext();renderChart(ctx,{width:500,height:200,props:{...props,scale:'fixed',min,max},time:20,sample:()=>20});
     const labels=calls.filter(c=>c[0]==='fillText'&&c[1]==='0');
     assert.equal(labels.length,expected===null?0:1);
-    if(expected!==null)assert.equal(labels[0][3],expected+4);
+    if(expected!==null)assert.equal(labels[0][3],expected+5);
   }
 });
 test('signal traces draw current time at the exact center',()=>{
@@ -110,4 +110,19 @@ test('retired scrolling charts migrate to signal traces while preserving setting
   assert.deepEqual(layers[2],before[2]);
   const once=structuredClone(layers);migrateLegacyOverlays(layers);assert.deepEqual(layers,once);
   assert.ok(layers.every(layer=>registry.has(layer.type)));
+});
+
+test('signal trace stays legible when reduced, with a rounded contrast outline and unsqueezed text',()=>{
+  for(const width of [210,912]){
+    const {ctx}=drawingContext(),strokes=[],texts=[];
+    ctx.stroke=()=>strokes.push({color:ctx.strokeStyle,width:ctx.lineWidth,cap:ctx.lineCap,join:ctx.lineJoin});
+    ctx.fillText=(...args)=>texts.push({args,font:ctx.font});
+    renderChart(ctx,{width,height:width*.6,props,time:20,sample:()=>6.81});
+    const trace=strokes.find(s=>s.color===props.color),outline=strokes.find(s=>s.color==='#000000cc');
+    assert.ok(trace.width*210/width>=1.8);
+    assert.ok(outline.width>trace.width);
+    assert.equal(trace.cap,'round');assert.equal(trace.join,'round');
+    assert.ok(texts.every(t=>t.args.length===3));
+    assert.ok(texts.every(t=>t.font.startsWith('600 ')));
+  }
 });
