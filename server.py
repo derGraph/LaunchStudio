@@ -140,11 +140,11 @@ if __name__ == '__main__':
     parser.add_argument('--port', type=int, default=8000)
     args = parser.parse_args()
     with ThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:
-        print(f'Telemetry Studio → http://localhost:{server.server_port}', flush=True)
+        print(f'LaunchStudio → http://localhost:{server.server_port}', flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
-            print('\nTelemetry Studio stopped.', flush=True)
+            print('\nLaunchStudio stopped.', flush=True)
         finally:
             for token in list(EXPORTS.jobs):
                 EXPORTS.cancel(token)

@@ -1,6 +1,6 @@
-# Telemetry Studio
+# LaunchStudio
 
-Turn CSV telemetry into configurable video overlays. Telemetry Studio is a local browser-based editor for flight footage, experiments, and other recordings with time-series data. Synchronize your data with a video, build overlays visually, and export an MP4 at the original resolution.
+Turn CSV telemetry into configurable video overlays. LaunchStudio is a local browser-based editor for flight footage, experiments, and other recordings with time-series data. Synchronize your data with a video, build overlays visually, and export an MP4 at the original resolution.
 
 **Written by AI:** The application code and this README were generated with OpenAI Codex, with features and revisions directed by a human. This is an evolving project; automated tests cover core behavior, but browser compatibility and visual output still need real-world testing.
 

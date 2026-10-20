@@ -21,7 +21,7 @@ class ShutdownTest(unittest.TestCase):
             process.send_signal(signal.SIGINT)
             output, errors = process.communicate(timeout=10)
             self.assertEqual(process.returncode, 0, errors)
-            self.assertIn('Telemetry Studio stopped.', output)
+            self.assertIn('LaunchStudio stopped.', output)
             self.assertNotIn('Traceback', errors)
             self.assertNotIn('KeyboardInterrupt', errors)
             # A new instance must be able to bind the same port immediately.
