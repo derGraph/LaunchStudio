@@ -1,4 +1,5 @@
-import {snapOverlay,drawAlignmentGuides} from './guides.js';
+import {createHistory} from './history.js';
+import {snapOverlay,drawAlignmentGuides,overlayGuides} from './guides.js';
 import {parseCSV, buildSeries, sample, dataTime} from './data.js';
 import {registry, registerOverlay, migrateLegacyOverlays} from './plugins.js';
 import {operations, validateNodes, createEvaluator, parseEnumMappings, ensureGroundHeightNode, migrateHeightReferences} from './nodes.js';
@@ -20,6 +21,36 @@ let projectStorage,autosaveReady=false,activeActions=0,browserAssets={},storedPl
 function projectSnapshot() {
   return {version:1,video:{name:state.videoName,url:state.videoURL},csv:{name:state.csvName,url:state.csvURL},sync:state.sync,timeColumn:state.timeColumn,timeUnit:state.timeUnit,interpolation:state.interpolation,launchHeight:state.launchHeight,launchField:state.launchField,nodes:state.nodes,layers:state.layers,exportSettings:exportPreferences};
 }
+const editHistory=createHistory();
+let historyMedia='',applyingHistory=false;
+function editSnapshot(){return {layers:state.layers,nodes:state.nodes,sync:state.sync,launchHeight:state.launchHeight,launchField:state.launchField,timeColumn:state.timeColumn,timeUnit:state.timeUnit,interpolation:state.interpolation};}
+function recordEdit(group){
+  if(!autosaveReady||applyingHistory||exporting||activeActions)return;
+  const mediaKey=JSON.stringify([videoGeneration,csvGeneration]);
+  if(historyMedia!==mediaKey){historyMedia=mediaKey;editHistory.reset(editSnapshot());}
+  else editHistory.record(editSnapshot(),group);
+}
+function applyEdit(snapshot){
+  if(!snapshot)return;
+  applyingHistory=true;
+  try{
+    Object.assign(state,snapshot);
+    if(!state.layers.some(l=>l.id===state.selected))state.selected=state.layers[0]?.id;
+    if(state.csv){state.series=buildSeries(state.csv,state.timeColumn,state.timeUnit);updateDataUI();}
+    updateLaunchUI();updateSyncUI();renderLayers();renderInspector();renderNodes();autosave();
+  }finally{applyingHistory=false;}
+}
+for(const event of ['pointerdown','focusin'])document.addEventListener(event,()=>recordEdit(),true);
+for(const event of ['input','change','click','pointerup'])document.addEventListener(event,e=>{
+  if(event==='input'&&e.target.id==='scrub')return;
+  queueMicrotask(()=>{recordEdit(event==='input'?e.target:undefined);if(event==='change'||event==='pointerup')editHistory.endGroup();});
+});
+document.addEventListener('keydown',e=>{
+  if(!(e.ctrlKey||e.metaKey)||e.altKey||!['z','y'].includes(e.key.toLowerCase()))return;
+  if(e.target.matches('input,textarea,[contenteditable="true"]'))return;
+  if(exporting||activeActions||dragging||document.querySelector('dialog[open]'))return;
+  e.preventDefault();recordEdit();applyEdit(e.key.toLowerCase()==='y'||e.shiftKey?editHistory.redo():editHistory.undo());
+});
 function autosave(force=false) {
   if(!autosaveReady||((activeActions||exporting)&&force!==true))return;
   try{
@@ -54,7 +85,7 @@ const icons = {metric:'▤', text:'T', gauge:'◒', sparkline:'⌁'};
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const timecode = t => {t=Number.isFinite(t)?Math.max(0,t):0;return `${String(Math.floor(t/60)).padStart(2,'0')}:${(t%60).toFixed(3).padStart(6,'0')}`;};
 function notice(text, error=false) { $('toast').textContent=text; $('toast').style.background=error?'#f0c0b5':'#e3eddd'; $('toast').classList.add('show'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>$('toast').classList.remove('show'),5000); $('status').textContent=text; }
-function action(fn) {return async (...args)=>{activeActions++;if(autosaveReady)$('autosaveStatus').textContent='Saving…';try {await fn(...args);} catch(error){console.error(error);notice(error.message,true);}finally{activeActions--;autosave();}};}
+function action(fn) {return async (...args)=>{activeActions++;if(autosaveReady)$('autosaveStatus').textContent='Saving…';try {await fn(...args);} catch(error){console.error(error);notice(error.message,true);}finally{activeActions--;recordEdit();autosave();}};}
 function groundHeightNode() {return ensureGroundHeightNode(state.nodes,state.launchField);}
 function selected() {return state.layers.find(x=>x.id===state.selected);}
 function rawFields() {return Object.keys(state.series?.fields||{}).filter(f=>state.series.fields[f].length);}
@@ -211,7 +242,7 @@ function draw(source=video,target=canvas,mediaTime=source.currentTime,overlayOnl
     ctx.restore();
     if(state.guides&&!exporting&&l.id===state.selected){ctx.save();ctx.strokeStyle='#b9ef63';ctx.lineWidth=Math.max(1,w/600);ctx.setLineDash([5,4]);ctx.strokeRect(x,y,width,height);ctx.setLineDash([]);for(const [a,b] of [[x,y],[x+width,y],[x,y+height],[x+width,y+height]]){ctx.fillStyle='#b9ef63';ctx.fillRect(a-3,b-3,6,6);}ctx.restore();}
   }
-  if(state.guides&&!exporting&&!overlayOnly&&dragging)drawAlignmentGuides(ctx,w,h,dragging.lines||[],canvas.getBoundingClientRect());
+  if(state.guides&&!exporting&&!overlayOnly)drawAlignmentGuides(ctx,w,h,[...overlayGuides(state.layers),...(dragging?.lines||[]).map(line=>({...line,active:true}))],canvas.getBoundingClientRect());
   if(overlayOnly)return;
   const now=performance.now();
   if(!source.paused&&!source.ended&&now-lastUIUpdate<100)return;
@@ -294,7 +325,7 @@ async function restoreProject(p,local=false,embedded={}) {
     if([.25,.5,1,2].includes(p.browser?.playback)){video.playbackRate=p.browser.playback;$('playback').value=p.browser.playback;}
     if(Number.isFinite(video.duration)&&Number.isFinite(p.browser?.time))video.currentTime=Math.max(0,Math.min(video.duration,p.browser.time));
   }
-  updateSyncUI();renderLayers();renderInspector();
+  updateSyncUI();renderLayers();renderInspector();editHistory.reset(editSnapshot());
   if(p.video?.name&&!videoFile&&!videoAvailable)warnings.push(`Reimport ${p.video.name}`);
   if(p.csv?.name&&!csvFile&&!csvAvailable)warnings.push(`Reimport ${p.csv.name}`);
   if(state.layers.some(l=>!registry.has(l.type)))warnings.push('Reload missing overlay plugins');
