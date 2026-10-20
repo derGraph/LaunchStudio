@@ -10,7 +10,8 @@ Turn CSV telemetry into configurable video overlays. LaunchStudio is a local bro
 - GUI controls for data sources, layout, labels, units, colors, and transparency.
 - Video/CSV synchronization with anchors and a configurable rate for slow-motion footage.
 - Calculation nodes for arithmetic, unit conversion, and enum-to-text mapping.
-- Mission time and a shared height-above-ground calculation.
+- Mission time with configurable T₀ and a shared height-above-ground calculation.
+- Drag-only alignment guides, gentle snapping, and undo/redo for editor changes.
 - Browser autosave, imported-media retention, and portable project files with embedded media.
 - Offline MP4 export with codec, bitrate, frame-rate, audio, and encoder settings, plus an estimated file size.
 - Automatic GPU encoding when supported, with CPU fallback if hardware probing fails.
@@ -125,13 +126,25 @@ A dashed horizontal line marks zero when it is within the visible Y-range. Autom
 
 Trace strokes have rounded joins and a contrast outline, and labels fit by changing font size rather than horizontal compression. Missing or nonnumeric samples create gaps.
 
+### Alignment guides
+
+With guides enabled, drag an overlay to snap its edges or center to the canvas edges, center, 2% margins, or other visible overlays. Cyan alignment lines show the active snap. Snapping engages within 6 displayed pixels and holds until you move 10 pixels away. Hold **Alt** while dragging to bypass snapping. Turn guides off for free placement. Guides are editor-only and never appear in exports.
+
+While dragging, faint guides mark each visible overlay’s left and right edges and the 2% inset from each video border. Guides disappear when you release the overlay.
+
+### Undo and redo
+
+**Ctrl+Z** undoes edits; **Ctrl+Y** or **Ctrl+Shift+Z** redoes them (Cmd works on macOS). Overlay drags count as one edit. History covers overlays, calculation nodes, synchronization, and data mapping, and resets when loading media or a project. Text fields retain native text undo. Undo history is session-only and is not saved in project files.
+
 ### Controls
 
 - **Space:** play or pause.
 - **Left / Right arrow:** step by 1/60 second.
 - **Shift + arrow:** step by one second.
 - **Timeline slider:** seek through the video.
-- **Drag an overlay:** change its position.
+- **Drag an overlay:** change its position with alignment guides and snapping.
+- **Alt + drag:** bypass snapping.
+- **Ctrl+Z:** undo; **Ctrl+Y** or **Ctrl+Shift+Z:** redo. Use Cmd on macOS.
 
 The 1/60-second step is a time increment, not source-frame stepping for every frame rate.
 
@@ -187,6 +200,17 @@ Browser storage retains overlay and calculation settings, synchronization, expor
 Autosave is specific to the browser profile and site address. Changing between `localhost` and `127.0.0.1`, changing the port, clearing site data, or browser storage eviction can make the saved project unavailable. Storage failures are reported; affected files must be reimported. Use one editor tab per project to avoid competing autosaves.
 
 For a portable backup, click **Save project** to download a `.telemetry` file containing your video, CSV, configuration, and export preferences. **Open project** restores it without reimporting media. The video is stored without re-encoding, so the project file will be roughly as large as the original media. Custom plugin code is not included; load required plugins before opening the project. Older JSON project files still open, but their media may need to be reimported.
+
+### What is a `.telemetry` file?
+
+It is a binary project bundle, not a playable video or a ZIP archive. Use **Open project** to edit it and **Export video** to create a playable MP4. The bundle stores:
+
+1. The format identifier `TELEMETRY-PROJECT-1` followed by a newline.
+2. A four-byte, big-endian length for the JSON manifest.
+3. The JSON manifest containing project settings and asset names, MIME types, and byte sizes.
+4. The original video bytes, followed by the CSV bytes when present.
+
+Video bytes are preserved without Base64 conversion or re-encoding. CSV values are serialized as quoted, comma-separated text, so the original delimiter and formatting may change. Saving a project does not require a cloud upload. Existing browser autosaves and `.telemetry` files remain compatible with the LaunchStudio rename.
 
 ## Exporting video
 
@@ -288,13 +312,17 @@ npm test
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-Python integration tests need FFmpeg/FFprobe, CPU encoders, and permission to open local test-server sockets. Some media-specific tests skip when local fixtures are absent. Tests cover data parsing, synchronization, nodes, rendering behavior, storage serialization, export frame timing, encoder selection, and HTTP serving. They do not replace checking actual browser interaction and visual output.
+Python integration tests need FFmpeg/FFprobe, CPU encoders, and permission to open local test-server sockets. Some media-specific tests skip when local fixtures are absent. Tests cover data parsing, synchronization, nodes, rendering behavior, storage serialization, portable project round-trips, undo/redo, alignment snapping, export frame timing, encoder selection, and HTTP serving. They do not replace checking actual browser interaction and visual output.
 
 Useful starting points:
 
 - [`web/app.js`](web/app.js): editor UI and project lifecycle.
 - [`web/plugins.js`](web/plugins.js): built-in overlays and plugin registry.
 - [`web/nodes.js`](web/nodes.js): calculation graph.
+- [`web/project-file.js`](web/project-file.js): portable video/CSV project bundles.
+- [`web/project-storage.js`](web/project-storage.js): browser autosave and media storage.
+- [`web/history.js`](web/history.js): bounded undo/redo history.
+- [`web/guides.js`](web/guides.js): alignment guides and snapping.
 - [`offline_export.py`](offline_export.py): offline composition and encoding.
 - [`hardware_encode.py`](hardware_encode.py): GPU probes and CPU fallback.
 - [`server.py`](server.py): local HTTP server.
@@ -302,9 +330,3 @@ Useful starting points:
 ## License
 
 This repository does not currently include a `LICENSE` file.
-
-### Alignment guides
-
-With guides enabled, drag an overlay to snap its edges or center to the canvas edges, center, 2% margins, or other visible overlays. Cyan alignment lines show the active snap. Snapping engages within 6 displayed pixels and holds until you move 10 pixels away. Hold **Alt** while dragging to bypass snapping. Turn guides off for free placement. Guides are editor-only and never appear in exports.
-
-While dragging, faint guides mark each visible overlay’s left and right edges and the 2% inset from each video border. **Ctrl+Z** undoes edits; **Ctrl+Y** or **Ctrl+Shift+Z** redoes them (Cmd works on macOS). Overlay drags count as one edit. History covers overlays, calculation nodes, synchronization, and data mapping, and resets when loading media or a project. Text fields retain native text undo. Undo history is session-only and is not saved in project files.
