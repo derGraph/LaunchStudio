@@ -242,7 +242,7 @@ function draw(source=video,target=canvas,mediaTime=source.currentTime,overlayOnl
     ctx.restore();
     if(state.guides&&!exporting&&l.id===state.selected){ctx.save();ctx.strokeStyle='#b9ef63';ctx.lineWidth=Math.max(1,w/600);ctx.setLineDash([5,4]);ctx.strokeRect(x,y,width,height);ctx.setLineDash([]);for(const [a,b] of [[x,y],[x+width,y],[x,y+height],[x+width,y+height]]){ctx.fillStyle='#b9ef63';ctx.fillRect(a-3,b-3,6,6);}ctx.restore();}
   }
-  if(state.guides&&!exporting&&!overlayOnly)drawAlignmentGuides(ctx,w,h,[...overlayGuides(state.layers),...(dragging?.lines||[]).map(line=>({...line,active:true}))],canvas.getBoundingClientRect());
+  if(state.guides&&dragging&&!exporting&&!overlayOnly)drawAlignmentGuides(ctx,w,h,[...overlayGuides(state.layers),...(dragging?.lines||[]).map(line=>({...line,active:true}))],canvas.getBoundingClientRect());
   if(overlayOnly)return;
   const now=performance.now();
   if(!source.paused&&!source.ended&&now-lastUIUpdate<100)return;
@@ -254,7 +254,7 @@ function draw(source=video,target=canvas,mediaTime=source.currentTime,overlayOnl
 startVideoRenderer(video,time=>{if(!exporting)draw(video,canvas,time);},{revision:()=>{
   // Observe editor changes while paused without repainting an unchanged canvas.
   evaluator();
-  return [exporting,dragging?.lines,state.layers,state.selected,state.guides,state.sync,evaluationRevision,csvGeneration,canvas.width,canvas.height,$('nodesPanel').hidden];
+  return [exporting,!!dragging,dragging?.lines,state.layers,state.selected,state.guides,state.sync,evaluationRevision,csvGeneration,canvas.width,canvas.height,$('nodesPanel').hidden];
 }});
 video.addEventListener('play',()=>{$('play').textContent='Ⅱ';});video.addEventListener('pause',()=>{$('play').textContent='▶';});
 async function togglePlay() {if(!video.src)return;if(video.paused){if(video.currentTime>=video.duration)video.currentTime=0;await video.play();}else video.pause();}
