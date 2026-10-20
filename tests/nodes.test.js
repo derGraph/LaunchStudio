@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {operations,validateNodes,createEvaluator} from '../web/nodes.js';
+import {operations,validateNodes,createEvaluator,parseEnumMappings} from '../web/nodes.js';
 const constant=value=>({kind:'constant',value});
 const field=value=>({kind:'field',value});
 const node=value=>({kind:'node',value});
@@ -34,5 +34,30 @@ test('invalid numeric results and unavailable telemetry propagate as missing val
 });
 test('all operations produce the expected values',()=>{
   const expected={add:13,subtract:5,multiply:36,divide:2.25,min:4,max:9,average:6.5,magnitude:Math.hypot(9,4),power:6561,abs:9,sqrt:3};
-  for(const key of Object.keys(operations)){const evaluate=createEvaluator([calculation('a',key,constant(9),constant(4))],()=>null);assert.equal(evaluate('node:a',0),expected[key]);}
+  for(const key of Object.keys(operations).filter(key=>key!=='enum')){const evaluate=createEvaluator([calculation('a',key,constant(9),constant(4))],()=>null);assert.equal(evaluate('node:a',0),expected[key]);}
+});
+test('enum maps numeric values to text, preserves empty labels, and handles unknown/missing values',()=>{
+  const graph=[{...calculation('state','enum',field('state')),mapping:'0 = Idle\n1 = Armed\n2 = Flying = fast\n3 =',fallback:'Other'}];
+  validateNodes(graph);
+  let raw=1;const evaluate=createEvaluator(graph,()=>raw);
+  assert.equal(evaluate('node:state',0),'Armed');raw='1.0';assert.equal(evaluate('node:state',0),'Armed');
+  raw=2;assert.equal(evaluate('node:state',0),'Flying = fast');raw=3;assert.equal(evaluate('node:state',0),'');
+  raw=99;assert.equal(evaluate('node:state',0),'Other');raw=null;assert.equal(evaluate('node:state',0),null);
+});
+test('enum holds raw samples through calculation inputs while normal arithmetic still interpolates',()=>{
+  const graph=[calculation('offset','add',field('state'),constant(1)),{...calculation('label','enum',node('offset')),mapping:'2 = Armed',fallback:'Unknown'}];
+  validateNodes(graph);const evaluate=createEvaluator(graph,(_field,_time,hold)=>hold?1:1.4);
+  assert.equal(evaluate('node:offset',.4),2.4);assert.equal(evaluate('node:label',.4),'Armed');
+});
+test('enum mappings validate duplicate numeric keys and malformed lines and survive JSON round trips',()=>{
+  assert.throws(()=>parseEnumMappings('1 = One\n1.0 = Duplicate'),/unique/);
+  assert.throws(()=>parseEnumMappings('1 Armed'),/one enum mapping/);
+  assert.throws(()=>parseEnumMappings('   = Empty'),/nonempty/);
+  const graph=[{...calculation('label','enum',constant(1)),mapping:'1 = Armed',fallback:'Unknown'}];
+  const restored=JSON.parse(JSON.stringify(graph));validateNodes(restored);
+  assert.equal(createEvaluator(restored,()=>null)('node:label',0),'Armed');
+});
+test('enum text is safely rejected as an arithmetic operand',()=>{
+  const graph=[{...calculation('label','enum',constant(1)),mapping:'1 = Armed'},calculation('bad','add',node('label'),constant(1))];
+  assert.equal(createEvaluator(graph,()=>null)('node:bad',0),null);
 });

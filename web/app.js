@@ -1,12 +1,13 @@
 import {parseCSV, buildSeries, sample, dataTime, referenceValue} from './data.js';
 import {registry, registerOverlay} from './plugins.js';
-import {operations, validateNodes, createEvaluator} from './nodes.js';
+import {operations, validateNodes, createEvaluator, parseEnumMappings} from './nodes.js';
+import {fillOverlayBackground} from './rendering.js';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('preview'), ctx = canvas.getContext('2d');
 const state = {nodes:[],layers:[], selected:null, csv:null, series:null, csvName:'', videoName:'', videoURL:'', csvURL:'', sync:{videoAnchor:0,dataAnchor:0,rate:1}, launchHeight:0, launchField:'baro_height', guides:true, timeColumn:'', timeUnit:'us', interpolation:'linear', pendingMapping:null};
 let media = [], videoObjectURL, csvGeneration = 0, videoGeneration = 0, recorder = null, exporting = false, toastTimer, audioContext, audioDestination, pluginURLs = [], paintErrors = new Set();
-const icons = {metric:'▤', text:'T', gauge:'◒', sparkline:'⌁'};
+const icons = {metric:'▤', text:'T', gauge:'◒', sparkline:'⌁', chart:'▥'};
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const timecode = t => {t=Number.isFinite(t)?Math.max(0,t):0;return `${String(Math.floor(t/60)).padStart(2,'0')}:${(t%60).toFixed(3).padStart(6,'0')}`;};
 function notice(text, error=false) { $('toast').textContent=text; $('toast').style.background=error?'#f0c0b5':'#e3eddd'; $('toast').classList.add('show'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>$('toast').classList.remove('show'),5000); $('status').textContent=text; }
@@ -15,7 +16,7 @@ function selected() {return state.layers.find(x=>x.id===state.selected);}
 function rawFields() {return Object.keys(state.series?.fields||{}).filter(f=>state.series.fields[f].length);}
 function fieldNames() {return [...rawFields(),...state.nodes.map(n=>'node:'+n.id)];}
 function fieldLabel(key) {return key?.startsWith('node:')?'ƒ '+(state.nodes.find(n=>n.id===key.slice(5))?.name||'Missing node'):key;}
-function evaluator() {return createEvaluator(state.nodes,(field,t)=>state.series&&t>=0&&t<=state.series.duration?sample(state.series.fields[field],t,state.interpolation==='linear'):null,{launchHeight:state.launchHeight});}
+function evaluator() {return createEvaluator(state.nodes,(field,t,hold=false)=>state.series&&t>=0&&t<=state.series.duration?sample(state.series.fields[field],t,!hold&&state.interpolation==='linear'):null,{launchHeight:state.launchHeight});}
 function syncTime() {return dataTime(video.currentTime,state.sync);}
 function download(blob,name) {const url=URL.createObjectURL(blob), a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
 function setTab(name) {document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));$('elementPanel').hidden=name!=='element';$('syncPanel').hidden=name!=='sync';$('nodesPanel').hidden=name!=='nodes';if(name==='nodes')renderNodes();}
@@ -38,7 +39,7 @@ function renderInspector() {
   const l=selected(), host=$('inspector');$('inspectorEmpty').hidden=!!l;
   if(!l){host.innerHTML='';return;}
   const plugin=registry.get(l.type);
-  host.innerHTML=`<div class="property-heading"><span class="layer-symbol">${icons[l.type]||'◇'}</span><div><strong>${esc(plugin.label)}</strong><small>OVERLAY ELEMENT</small></div></div>${control({key:'name',label:'Layer name',type:'text'},'layer',l.name)}<div class="section-title">CONTENT</div>${plugin.controls.map(c=>control(c,'props',l.props[c.key])).join('')}<div class="section-title spaced">POSITION & SIZE <span>% OF FRAME</span></div><div class="property-grid">${[{key:'x',label:'X position',min:0,max:99},{key:'y',label:'Y position',min:0,max:99},{key:'w',label:'Width',min:5,max:100},{key:'h',label:'Height',min:3,max:100}].map(c=>control({...c,type:'number',step:.1},'layer',Math.round(l[c.key]*1000)/10)).join('')}</div><div class="section-title spaced">APPEARANCE</div><div class="property-grid">${control({key:'color',label:'Accent color',type:'color'},'props',l.props.color)}${control({key:'background',label:'Background',type:'color'},'props',l.props.background)}</div>${control({key:'opacity',label:'Opacity',type:'number',min:0,max:1,step:.05},'layer',l.opacity)}<label class="check-label"><input id="layerVisible" type="checkbox" ${l.visible?'checked':''}>Visible in preview & export</label><div class="actions-row"><button id="moveBack">↓ Back</button><button id="moveFront">↑ Front</button></div><div class="actions-row"><button id="duplicate">Duplicate</button><button id="deleteLayer" class="danger">Delete</button></div>`;
+  host.innerHTML=`<div class="property-heading"><span class="layer-symbol">${icons[l.type]||'◇'}</span><div><strong>${esc(plugin.label)}</strong><small>OVERLAY ELEMENT</small></div></div>${control({key:'name',label:'Layer name',type:'text'},'layer',l.name)}<div class="section-title">CONTENT</div>${plugin.controls.map(c=>control(c,'props',l.props[c.key])).join('')}<div class="section-title spaced">POSITION & SIZE <span>% OF FRAME</span></div><div class="property-grid">${[{key:'x',label:'X position',min:0,max:99},{key:'y',label:'Y position',min:0,max:99},{key:'w',label:'Width',min:5,max:100},{key:'h',label:'Height',min:3,max:100}].map(c=>control({...c,type:'number',step:.1},'layer',Math.round(l[c.key]*1000)/10)).join('')}</div><div class="section-title spaced">APPEARANCE</div><div class="property-grid">${control({key:'color',label:'Accent color',type:'color'},'props',l.props.color)}${control({key:'background',label:'Background',type:'color'},'props',l.props.background)}</div>${control({key:'backgroundOpacity',label:'Background opacity (0 = transparent)',type:'number',min:0,max:1,step:.05},'layer',l.backgroundOpacity??1)}<label class="check-label"><input id="transparentBackground" type="checkbox" ${(l.backgroundOpacity??1)===0?'checked':''}>Transparent background</label>${control({key:'opacity',label:'Opacity',type:'number',min:0,max:1,step:.05},'layer',l.opacity)}<label class="check-label"><input id="layerVisible" type="checkbox" ${l.visible?'checked':''}>Visible in preview & export</label><div class="actions-row"><button id="moveBack">↓ Back</button><button id="moveFront">↑ Front</button></div><div class="actions-row"><button id="duplicate">Duplicate</button><button id="deleteLayer" class="danger">Delete</button></div>`;
   host.querySelectorAll('[data-prop]').forEach(input=>input.oninput=()=>{
     const target=input.dataset.group==='props'?l.props:l,key=input.dataset.prop;
     if(input.type==='number') {
@@ -47,8 +48,10 @@ function renderInspector() {
       target[key]=input.dataset.group==='layer'&&['x','y','w','h'].includes(key)?v/100:v;
       constrain(l);
     } else target[key]=input.value;
+    if(key==='backgroundOpacity')$('transparentBackground').checked=l.backgroundOpacity===0;
     renderLayers();
   });
+  $('transparentBackground').onchange=e=>{l.backgroundOpacity=e.target.checked?0:1;renderInspector();};
   $('layerVisible').onchange=e=>{l.visible=e.target.checked;renderLayers();};
   $('duplicate').onclick=()=>{const copy=structuredClone(l);copy.id=crypto.randomUUID();copy.name+=' copy';copy.x+=.025;copy.y+=.025;constrain(copy);state.layers.push(copy);state.selected=copy.id;renderLayers();renderInspector();};
   $('deleteLayer').onclick=()=>{state.layers=state.layers.filter(x=>x.id!==l.id);state.selected=state.layers.at(-1)?.id;renderLayers();renderInspector();};
@@ -64,12 +67,14 @@ function nodeInput(node, key) {
   return `<label>Input ${key.toUpperCase()}<select data-node-input="${key}">${options.map(o=>`<option value="${esc(o.value)}" ${source===o.value?'selected':''}>${esc(o.label)}</option>`).join('')}</select></label>${input.kind==='constant'?`<input aria-label="Constant ${key.toUpperCase()}" data-constant="${key}" type="number" step="any" value="${input.value}">`:''}`;
 }
 function renderNodes() {
-  $('nodeList').innerHTML=state.nodes.map(n=>`<div class="node-card" data-node-id="${esc(n.id)}"><div class="node-card-heading"><span>ƒ CALCULATION</span><output data-node-value="${esc(n.id)}">—</output></div><label>Node name<input data-node-name type="text" value="${esc(n.name)}"></label><label>Operation<select data-node-operation>${Object.entries(operations).map(([key,op])=>`<option value="${key}" ${n.operation===key?'selected':''}>${esc(op.label)}</option>`).join('')}</select></label>${nodeInput(n,'a')}${operations[n.operation].unary?'':nodeInput(n,'b')}<button class="wide" data-node-delete>Delete node</button></div>`).join('')||'<div class="help">No calculations yet. Try altitude − launch altitude, speed × 3.6, or acceleration magnitude.</div>';
+  $('nodeList').innerHTML=state.nodes.map(n=>`<div class="node-card" data-node-id="${esc(n.id)}"><div class="node-card-heading"><span>ƒ CALCULATION</span><output data-node-value="${esc(n.id)}">—</output></div><label>Node name<input data-node-name type="text" value="${esc(n.name)}"></label><label>Operation<select data-node-operation>${Object.entries(operations).map(([key,op])=>`<option value="${key}" ${n.operation===key?'selected':''}>${esc(op.label)}</option>`).join('')}</select></label>${nodeInput(n,'a')}${operations[n.operation].unary?'':nodeInput(n,'b')}${n.operation==='enum'?`<label>Value = text (one per line)<textarea data-enum-mapping rows="5" spellcheck="false">${esc(n.mapping??'')}</textarea></label><label>Text for unmapped values<input data-enum-fallback type="text" value="${esc(n.fallback??'Unknown')}"></label><p class="help">Enum inputs hold the last sample, even in linear interpolation mode. Display the output with a metric card.</p>`:''}<button class="wide" data-node-delete>Delete node</button></div>`).join('')||'<div class="help">No calculations yet. Try altitude − launch altitude, speed × 3.6, or acceleration magnitude.</div>';
   for(const card of $('nodeList').querySelectorAll('[data-node-id]')){
     const node=state.nodes.find(n=>n.id===card.dataset.nodeId);
     const update=change=>{const previous=structuredClone(node);change();try{validateNodes(state.nodes);}catch(error){Object.assign(node,previous);notice(error.message,true);}renderNodes();renderLayers();renderInspector();};
     card.querySelector('[data-node-name]').oninput=e=>{node.name=e.target.value;renderLayers();renderInspector();};
-    card.querySelector('[data-node-operation]').onchange=e=>update(()=>node.operation=e.target.value);
+    card.querySelector('[data-node-operation]').onchange=e=>update(()=>{node.operation=e.target.value;if(node.operation==='enum'){node.mapping??='0 = Idle\n1 = Armed';node.fallback??='Unknown';}});
+    const mapping=card.querySelector('[data-enum-mapping]');
+    if(mapping){mapping.oninput=e=>{try{parseEnumMappings(e.target.value);node.mapping=e.target.value;e.target.setCustomValidity('');}catch(error){e.target.setCustomValidity(error.message);}};mapping.onchange=e=>{e.target.reportValidity();};card.querySelector('[data-enum-fallback]').oninput=e=>node.fallback=e.target.value;}
     for(const select of card.querySelectorAll('[data-node-input]'))select.onchange=e=>update(()=>{const source=e.target.value,key=e.target.dataset.nodeInput;if(source==='constant')node[key]={kind:'constant',value:0};else {const separator=source.indexOf(':');node[key]={kind:source.slice(0,separator),value:source.slice(separator+1)};}});
     for(const input of card.querySelectorAll('[data-constant]'))input.oninput=e=>{if(Number.isFinite(e.target.valueAsNumber))node[e.target.dataset.constant].value=e.target.valueAsNumber;};
     card.querySelector('[data-node-delete]').onclick=()=>{const dependent=state.nodes.find(n=>n.id!==node.id&&[n.a,...(operations[n.operation].unary?[]:[n.b])].some(input=>input?.kind==='node'&&input.value===node.id));if(dependent){notice(`Disconnect this node from ${dependent.name} before deleting it.`,true);return;}state.nodes=state.nodes.filter(n=>n.id!==node.id);renderNodes();renderLayers();renderInspector();};
@@ -78,9 +83,9 @@ function renderNodes() {
 function addNode() {state.nodes.push({id:crypto.randomUUID(),name:`Calculation ${state.nodes.length+1}`,operation:'subtract',a:{kind:'field',value:rawFields().find(f=>/height|altitude/i.test(f))||rawFields()[0]||''},b:{kind:'parameter',value:'launchHeight'}});renderNodes();renderInspector();}
 $('addNode').onclick=addNode;$('addNodeBottom').onclick=addNode;
 function addLayer(type, props={}) {
-  const p=registry.get(type);const l={id:crypto.randomUUID(),type,name:p.label,x:.06,y:.08+(state.layers.length%5)*.15,w:.42,h:.115,opacity:1,visible:true,props:{color:'#b9ef63',background:'#101c22',...p.defaults,...props}};
+  const p=registry.get(type);const l={id:crypto.randomUUID(),type,name:p.label,x:.06,y:.08+(state.layers.length%5)*.15,w:.42,h:.115,opacity:1,backgroundOpacity:1,visible:true,props:{color:'#b9ef63',background:'#101c22',...p.defaults,...props}};
   if(l.props.field&&!fieldNames().includes(l.props.field))l.props.field=fieldNames()[0]||l.props.field;
-  if(type==='text'){l.w=.7;l.h=.06;} if(type==='sparkline'){l.w=.6;l.h=.14;}
+  if(type==='text'){l.w=.7;l.h=.06;} if(type==='sparkline'){l.w=.6;l.h=.14;} if(type==='chart'){l.w=.85;l.h=.25;}
   constrain(l);state.layers.push(l);state.selected=l.id;renderLayers();renderInspector();$('addDialog').close();setTab('element');return l;
 }
 function showAdd() {$('pluginChoices').innerHTML=[...registry.values()].map(p=>`<button class="plugin-choice" data-type="${esc(p.type)}"><strong>${icons[p.type]||'◇'} &nbsp; ${esc(p.label)}</strong><small>${esc(p.description||'Custom overlay element')}</small></button>`).join('');$('pluginChoices').querySelectorAll('button').forEach(b=>b.onclick=()=>addLayer(b.dataset.type));if(!$('addDialog').open)$('addDialog').showModal();}
@@ -151,7 +156,7 @@ function draw() {
     if(!l.visible)continue;const plugin=registry.get(l.type);if(!plugin)continue;
     const x=l.x*w,y=l.y*h,width=l.w*w,height=l.h*h;
     ctx.save();ctx.translate(x,y);ctx.globalAlpha=l.opacity;
-    ctx.beginPath();ctx.roundRect(0,0,width,height,Math.min(width,height)*.07);ctx.fillStyle=l.props.background;ctx.fill();ctx.clip();
+    ctx.beginPath();ctx.roundRect(0,0,width,height,Math.min(width,height)*.07);fillOverlayBackground(ctx,l);ctx.clip();
     try {plugin.render(ctx,{width,height,props:l.props,time,videoTime:video.currentTime,series:inRange?state.series:null,value:referenceValue(resolve(l.props.field,time),l.props.valueMode,state.launchHeight),launchHeight:state.launchHeight,sample:(field,t=time)=>resolve(field,t)});}
     catch(error){if(!paintErrors.has(l.type)){paintErrors.add(l.type);notice(`Plugin ${l.type}: ${error.message}`,true);}}
     ctx.restore();
@@ -159,7 +164,7 @@ function draw() {
   }
   $('timecode').innerHTML=`${timecode(video.currentTime)} <span>/ ${timecode(video.duration)}</span>`;$('scrub').value=video.currentTime;
   $('syncReadout').textContent=`CSV ${time.toFixed(3)} s · ${state.sync.rate}×`;$('sampleState').textContent=!state.series?'NO DATA':inRange?'● DATA IN RANGE':'○ OUTSIDE DATA RANGE';
-  if(!$('nodesPanel').hidden)for(const output of $('nodeList').querySelectorAll('[data-node-value]')){const v=resolve('node:'+output.dataset.nodeValue,time);output.textContent=v==null?'—':v.toFixed(3);}
+  if(!$('nodesPanel').hidden)for(const output of $('nodeList').querySelectorAll('[data-node-value]')){const v=resolve('node:'+output.dataset.nodeValue,time);output.textContent=v==null?'—':typeof v==='number'?v.toFixed(3):String(v);}
 }
 function loop() {draw();requestAnimationFrame(loop);}requestAnimationFrame(loop);
 video.addEventListener('play',()=>{$('play').textContent='Ⅱ';});video.addEventListener('pause',()=>{$('play').textContent='▶';});
@@ -174,13 +179,13 @@ canvas.onpointerdown=e=>{if(exporting)return;const p=pointer(e),l=[...state.laye
 canvas.onpointermove=e=>{if(!dragging)return;const p=pointer(e),l=state.layers.find(l=>l.id===dragging.id);l.x=p.x-dragging.dx;l.y=p.y-dragging.dy;constrain(l);for(const k of ['x','y']){const input=$(`prop-layer-${k}`);if(input)input.value=(l[k]*100).toFixed(1);}};
 canvas.onpointerup=canvas.onpointercancel=()=>dragging=null;
 
-$('saveProject').onclick=()=>{const project={version:1,video:{name:state.videoName,url:state.videoURL},csv:{name:state.csvName,url:state.csvURL},sync:state.sync,timeColumn:state.timeColumn,timeUnit:state.timeUnit,interpolation:state.interpolation,launchHeight:state.launchHeight,launchField:state.launchField,nodes:state.nodes,layers:state.layers};download(new Blob([JSON.stringify(project,null,2)],{type:'application/json'}),'flight.telemetry.json');notice('Project saved. Imported files and plugin code must be reattached when reopening.');};
+$('saveProject').onclick=()=>{const invalid=$('nodeList').querySelector('textarea:invalid');if(invalid){invalid.reportValidity();notice('Fix enum mappings before saving.',true);return;}const project={version:1,video:{name:state.videoName,url:state.videoURL},csv:{name:state.csvName,url:state.csvURL},sync:state.sync,timeColumn:state.timeColumn,timeUnit:state.timeUnit,interpolation:state.interpolation,launchHeight:state.launchHeight,launchField:state.launchField,nodes:state.nodes,layers:state.layers};download(new Blob([JSON.stringify(project,null,2)],{type:'application/json'}),'flight.telemetry.json');notice('Project saved. Imported files and plugin code must be reattached when reopening.');};
 $('loadProject').onclick=()=>$('projectFile').click();
 function validateProject(p) {
   validateNodes(p.nodes||[]);
   if(p.version!==1||!Array.isArray(p.layers)||p.layers.length>200||!p.sync||!['videoAnchor','dataAnchor','rate'].every(k=>Number.isFinite(p.sync[k]))||p.sync.rate<=0)throw new Error('Invalid or unsupported project file.');
   if(p.launchHeight!=null&&!Number.isFinite(p.launchHeight))throw new Error('Invalid launch height.');
-  for(const l of p.layers){if(!registry.has(l.type))throw new Error(`Load the "${l.type}" plugin before opening this project.`);if(!l.props||typeof l.props!=='object'||typeof l.name!=='string'||typeof l.id!=='string'||!['x','y','w','h','opacity'].every(k=>Number.isFinite(l[k])))throw new Error('Invalid overlay in project.');constrain(l);l.opacity=Math.max(0,Math.min(1,l.opacity));for(const key of ['color','background'])if(!/^#[0-9a-f]{6}$/i.test(l.props[key]))throw new Error('Invalid overlay color.');}
+  for(const l of p.layers){if(!registry.has(l.type))throw new Error(`Load the "${l.type}" plugin before opening this project.`);if(!l.props||typeof l.props!=='object'||typeof l.name!=='string'||typeof l.id!=='string'||!['x','y','w','h','opacity'].every(k=>Number.isFinite(l[k])))throw new Error('Invalid overlay in project.');if(l.backgroundOpacity!=null&&!Number.isFinite(l.backgroundOpacity))throw new Error('Invalid background opacity.');l.backgroundOpacity=Math.max(0,Math.min(1,l.backgroundOpacity??1));constrain(l);l.opacity=Math.max(0,Math.min(1,l.opacity));for(const key of ['color','background'])if(!/^#[0-9a-f]{6}$/i.test(l.props[key]))throw new Error('Invalid overlay color.');}
   if(new Set(p.layers.map(l=>l.id)).size!==p.layers.length)throw new Error('Duplicate layer identifiers.');
   for(const item of [p.video,p.csv])if(item?.url&&!media.some(m=>m.url===item.url))throw new Error('Project references media that is not in this workspace. Import the files first or restore them to the project folder.');
 }

@@ -1,3 +1,4 @@
+import {renderChart} from './chart.js';
 // Each plugin owns its defaults, inspector schema, and Canvas 2D renderer.
 export const registry = new Map();
 export function registerOverlay(plugin) {
@@ -16,6 +17,12 @@ const precision = {key:'precision', label:'Decimal places', type:'number', min:0
 const label = {key:'label', label:'Label', type:'text'};
 const unit = {key:'unit', label:'Unit', type:'text'};
 const valueMode = {key:'valueMode',label:'Value reference',type:'select',options:[{value:'raw',label:'Raw CSV value'},{value:'launch',label:'Height above launch'}]};
+registerOverlay({
+  type:'chart',label:'Scrolling chart',description:'Data scrolling beneath a fixed current-time marker',
+  defaults:{field:'baro_height',label:'ALTITUDE',unit:'m',window:10,markerPosition:75,markerColor:'#ffffff',scale:'auto',min:0,max:100},
+  controls:[field,label,unit,{key:'window',label:'Visible time span (CSV seconds)',type:'number',min:.1,max:3600,step:.1},{key:'markerPosition',label:'Current-time marker position (%)',type:'number',min:0,max:100,step:1},{key:'markerColor',label:'Marker color',type:'color'},{key:'scale',label:'Vertical scale',type:'select',options:[{value:'auto',label:'Automatic'},{value:'fixed',label:'Fixed range'}]},{key:'min',label:'Minimum (fixed range)',type:'number',step:.1},{key:'max',label:'Maximum (fixed range)',type:'number',step:.1}],
+  render:renderChart,
+});
 function valueText(value, p) { return value == null ? '—' : typeof value === 'number' ? value.toFixed(Math.min(6,Math.max(0,Number(p.precision)||0))) : String(value); }
 registerOverlay({type:'metric', label:'Metric card', description:'A live value with label and unit', defaults:{label:'ALTITUDE', field:'baro_height', unit:'m', precision:1,valueMode:'raw'}, controls:[field,label,unit,precision,valueMode],
   render(ctx, {width:w,height:h,props:p,value}) {

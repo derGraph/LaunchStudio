@@ -905,3 +905,19 @@ body.exporting main {
   margin-bottom:0;
   color:#e0a79e;
 }
+
+.node-card textarea {
+  display: block;
+  width: 100%;
+  margin-top: 7px;
+  resize: vertical;
+  min-height: 96px;
+  padding: 9px;
+  background: #111719;
+  border: 1px solid #354047;
+  border-radius: 5px;
+  color: var(--text);
+  font: 11px ui-monospace, monospace;
+}
+.node-card textarea:invalid { border-color: #e9a6a0; }
+.node-card-heading output { max-width: 60%; overflow-wrap: anywhere; text-align: right; }

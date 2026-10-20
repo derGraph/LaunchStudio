@@ -26,11 +26,19 @@ These `.browser.mp4` copies preserve timing and audio, with 30 fps and dimension
 
 ## Edit an overlay
 
-1. Add a metric card, text label, progress gauge, or signal trace.
+1. Add a metric card, text label, progress gauge, signal trace, or scrolling chart.
 2. Select its CSV field or calculation output in the Element inspector.
 3. Change labels, units, precision, colors, opacity, position, and size. Position and size are percentages of the video frame, so projects work across resolutions.
 4. Drag an element directly on the preview to move it. Duplicate, hide, delete, and reorder layers in the GUI; the last layer appears in front.
 5. Scrub the timeline or use Space to play/pause and arrow keys to step by 1/60 second. Shift + arrow steps one second. Playback speed changes preview speed independently of data synchronization.
+
+In **Element → Appearance**, enable **Transparent background**, or set **Background opacity** between 0 and 1 for a translucent panel. This affects only the panel fill; text, chart lines, and gauges retain their own layer opacity. The setting applies in preview and export and is saved in the project. Older projects retain their opaque backgrounds.
+
+## Scrolling chart
+
+Choose **Add overlay → Scrolling chart** and select a CSV field or numeric calculation. A fixed **NOW** line marks the current synchronized CSV time while the data scrolls beneath it. Adjust the visible time span, marker position, marker color, units, and vertical scale in the inspector. At the default 75% marker position, a 10-second window shows 7.5 seconds of history and 2.5 seconds ahead; at 100%, the chart shows history only. The time axis shows seconds relative to NOW. Seeking and slow-motion synchronization use the same CSV time mapping as other overlays.
+
+Automatic vertical scaling follows the visible data; a fixed minimum and maximum keep the scale steady. If a fixed range has maximum ≤ minimum, the chart falls back to automatic scaling. Missing and nonnumeric samples create gaps, while the NOW marker remains visible. Combine the chart with a transparent background to draw directly over the footage.
 
 ## Synchronize data
 
@@ -72,6 +80,21 @@ Supported operations: add, subtract, multiply, divide, minimum, maximum, average
 | Acceleration XYZ | Magnitude | Node Acceleration XY | CSV `acc_z` |
 
 Circular dependencies are rejected. A node used by another node must be disconnected before deletion. Missing inputs, nonnumeric fields, division by zero, and nonfinite results produce `—` and propagate through dependent nodes. Calculations use predefined operators, without evaluating user-entered JavaScript. Pure constant calculations can produce values outside the CSV time range.
+
+### Enum values to text
+
+Add a node, select **Enum → text**, and choose the state field as **Input A**. Enter one mapping per line:
+
+```text
+0 = Idle
+1 = Armed
+2 = Flying
+3 = Landed
+```
+
+Set **Text for unmapped values** to a fallback such as `Unknown`. Select the node output in a metric card, use **Raw CSV value** as its value reference, and clear its unit to display the state text. String keys are also supported. Numeric keys such as `1` and `1.0` are treated as the same value; duplicate mappings are rejected. A missing input stays unavailable (`—`), and an empty mapped label is allowed.
+
+Enum nodes hold the last CSV sample even when the project uses linear interpolation, including through intermediate calculation nodes. Other numeric overlays keep their configured interpolation. Mapping text and fallback labels are saved with the node graph. Enum outputs can feed another enum node; numeric arithmetic does not accept their text output.
 
 ## Save and export
 
