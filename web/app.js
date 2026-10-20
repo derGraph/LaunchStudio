@@ -2,12 +2,22 @@ import {parseCSV, buildSeries, sample, dataTime, referenceValue} from './data.js
 import {registry, registerOverlay} from './plugins.js';
 import {operations, validateNodes, createEvaluator, parseEnumMappings} from './nodes.js';
 import {fillOverlayBackground} from './rendering.js';
+import {createChartRangeProvider} from './chart.js';
 import {resolveVideoSources, previewSize, exportSettings} from './media.js';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('preview'), ctx = canvas.getContext('2d');
 const state = {nodes:[],layers:[], selected:null, csv:null, series:null, csvName:'', videoName:'', videoURL:'', csvURL:'', sync:{videoAnchor:0,dataAnchor:0,rate:1}, launchHeight:0, launchField:'baro_height', guides:true, timeColumn:'', timeUnit:'us', interpolation:'linear', pendingMapping:null};
 let exportRender=null;
+let chartRangeSeries,chartRangeKey,chartRangeProvider;
+function getChartRangeProvider(resolve) {
+  const key=JSON.stringify([state.nodes,state.launchHeight,state.interpolation]);
+  if(!chartRangeProvider||chartRangeSeries!==state.series||chartRangeKey!==key){
+    chartRangeSeries=state.series;chartRangeKey=key;
+    chartRangeProvider=createChartRangeProvider(state.series,state.nodes,resolve);
+  }
+  return chartRangeProvider;
+}
 let media = [], videoObjectURL, csvGeneration = 0, videoGeneration = 0, recorder = null, exporting = false, toastTimer, pluginURLs = [], paintErrors = new Set();
 const icons = {metric:'▤', text:'T', gauge:'◒', sparkline:'⌁', chart:'▥'};
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -153,13 +163,13 @@ function draw(source=video,target=canvas) {
   const ctx=target.getContext('2d'),w=target.width,h=target.height;
   ctx.clearRect(0,0,w,h);ctx.fillStyle='#111719';ctx.fillRect(0,0,w,h);
   if(source.readyState>=2)ctx.drawImage(source,0,0,w,h);
-  const resolve=evaluator(), time=dataTime(source.currentTime,state.sync), inRange=state.series&&time>=0&&time<=state.series.duration;
+  const resolve=evaluator(),getChartRange=getChartRangeProvider(resolve), time=dataTime(source.currentTime,state.sync), inRange=state.series&&time>=0&&time<=state.series.duration;
   for(const l of state.layers) {
     if(!l.visible)continue;const plugin=registry.get(l.type);if(!plugin)continue;
     const x=l.x*w,y=l.y*h,width=l.w*w,height=l.h*h;
     ctx.save();ctx.translate(x,y);ctx.globalAlpha=l.opacity;
     ctx.beginPath();ctx.roundRect(0,0,width,height,Math.min(width,height)*.07);fillOverlayBackground(ctx,l);ctx.clip();
-    try {plugin.render(ctx,{width,height,props:l.props,time,videoTime:source.currentTime,series:inRange?state.series:null,value:referenceValue(resolve(l.props.field,time),l.props.valueMode,state.launchHeight),launchHeight:state.launchHeight,sample:(field,t=time)=>resolve(field,t)});}
+    try {plugin.render(ctx,{width,height,props:l.props,time,videoTime:source.currentTime,series:inRange?state.series:null,value:referenceValue(resolve(l.props.field,time),l.props.valueMode,state.launchHeight),launchHeight:state.launchHeight,sample:(field,t=time)=>resolve(field,t),getChartRange});}
     catch(error){if(!paintErrors.has(l.type)){paintErrors.add(l.type);notice(`Plugin ${l.type}: ${error.message}`,true);}}
     ctx.restore();
     if(state.guides&&!exporting&&l.id===state.selected){ctx.save();ctx.strokeStyle='#b9ef63';ctx.lineWidth=Math.max(1,w/600);ctx.setLineDash([5,4]);ctx.strokeRect(x,y,width,height);ctx.setLineDash([]);for(const [a,b] of [[x,y],[x+width,y],[x,y+height],[x+width,y+height]]){ctx.fillStyle='#b9ef63';ctx.fillRect(a-3,b-3,6,6);}ctx.restore();}

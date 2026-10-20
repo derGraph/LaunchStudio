@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {chartWindow,renderChart} from '../web/chart.js';
+import {chartWindow,renderChart,createChartRangeProvider} from '../web/chart.js';
 import {registry} from '../web/plugins.js';
 import {fillOverlayBackground} from '../web/rendering.js';
 
@@ -73,4 +73,29 @@ test('existing signal traces and charts draw current time at the exact center',(
     assert.ok(calls.some(c=>c[0]==='lineTo'&&c[1]===250&&c[2]===156));
     assert.ok(calls.some(c=>c[0]==='fillText'&&c[1]===`NOW · ${time.toFixed(2)} s`));
   }
+});
+
+test('automatic scale stays fixed as large peaks enter and leave the visible window',()=>{
+  const series={duration:100,fields:{altitude:[{t:0,v:1},{t:50,v:1000},{t:100,v:-20}]}};
+  const sample=(_field,t)=>t===50?1000:1;
+  const range=createChartRangeProvider(series,[],sample)('altitude');
+  const windows=[0,10,50,90,120].map(t=>chartWindow(t,props,sample,240,range));
+  for(const model of windows){assert.equal(model.min,windows[0].min);assert.equal(model.max,windows[0].max);assert.ok(model.max>1000);assert.ok(model.min< -20);}
+});
+test('chart samples remain at identical CSV times as the plot scrolls',()=>{
+  const sample=(_field,t)=>Math.sin(t*237);
+  const first=chartWindow(20,props,sample),next=chartWindow(20.017,props,sample);
+  const shared=new Map(first.points.map(p=>[p.t,p]));let matches=0;
+  for(const point of next.points){const previous=shared.get(point.t);if(!previous)continue;matches++;assert.equal(point.value,previous.value);assert.ok(Math.abs(previous.x-point.x-.017/props.window)<1e-10);}
+  assert.ok(matches>=239);
+});
+test('calculated range covers dependency timestamps, is cached, and refreshes for a changed graph',()=>{
+  const series={duration:10,fields:{raw:[{t:0,v:1},{t:3,v:10},{t:10,v:2}]}};
+  const nodes=[{id:'scaled',a:{kind:'field',value:'raw'},b:{kind:'constant',value:2}}];
+  let calls=0;
+  const getRange=createChartRangeProvider(series,nodes,(_field,t)=>{calls++;return (t===3?10:1)*2;});
+  assert.deepEqual(getRange('node:scaled'),{min:0,max:20});const count=calls;
+  getRange('node:scaled');assert.equal(calls,count);
+  const changed=createChartRangeProvider(series,nodes,(_field,t)=>(t===3?10:1)*3);
+  assert.deepEqual(changed('node:scaled'),{min:0,max:30});
 });

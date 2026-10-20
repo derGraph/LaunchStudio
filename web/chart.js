@@ -1,16 +1,44 @@
-export function chartWindow(time, props, sample, count=240) {
+// Cache bounds for the entire recording, rather than changing axes every frame.
+export function createChartRangeProvider(series, nodes, sample) {
+  const cache=new Map(),graph=new Map(nodes.map(node=>[node.id,node]));
+  return field=>{
+    if(cache.has(field))return cache.get(field);
+    let min=0,max=0,found=false;
+    const include=value=>{if(typeof value==='number'&&Number.isFinite(value)){min=Math.min(min,value);max=Math.max(max,value);found=true;}};
+    if(!field?.startsWith('node:'))for(const point of series?.fields[field]||[])include(point.v);
+    else {
+      const times=new Set([0,series?.duration||0]),visited=new Set();
+      function visit(id){
+        if(visited.has(id))return;visited.add(id);
+        const node=graph.get(id);if(!node)return;
+        for(const input of [node.a,node.b]){
+          if(input?.kind==='node')visit(input.value);
+          else if(input?.kind==='field')for(const point of series?.fields[input.value]||[])times.add(point.t);
+        }
+      }
+      visit(field.slice(5));
+      for(const time of times)include(sample(field,time));
+    }
+    const range=found?{min,max}:{min:0,max:1};cache.set(field,range);return range;
+  };
+}
+
+export function chartWindow(time, props, sample, count=240, recordingRange=null) {
   const span=Math.max(.1,Number(props.window)||10);
   const marker=.5;
   const start=time-span*marker;
-  const points=Array.from({length:count+1},(_,i)=>{
-    const t=start+span*i/count,value=sample(props.field,t);
-    return {x:i/count,t,value:typeof value==='number'&&Number.isFinite(value)?value:null};
+  // Anchor samples to the CSV clock so peaks translate instead of changing shape.
+  const step=span/count,first=Math.floor(start/step),last=Math.ceil((start+span)/step);
+  const points=Array.from({length:last-first+1},(_,i)=>{
+    const t=(first+i)*step,value=sample(props.field,t);
+    return {x:(t-start)/span,t,value:typeof value==='number'&&Number.isFinite(value)?value:null};
   });
   const current=sample(props.field,time), value=typeof current==='number'&&Number.isFinite(current)?current:null;
   const values=points.filter(p=>p.value!==null).map(p=>p.value);
   if(value!==null)values.push(value);
   // Include the true zero baseline in automatic ranges, even for one-sided signals.
   let min=values.length?Math.min(0,...values):0,max=values.length?Math.max(0,...values):1;
+  if(recordingRange){min=recordingRange.min;max=recordingRange.max;}
   if(props.scale==='fixed'&&Number.isFinite(props.min)&&Number.isFinite(props.max)&&props.max>props.min){min=props.min;max=props.max;}
   else {const padding=(max-min||Math.max(1,Math.abs(min)*.1))*.1;min-=padding;max+=padding;}
   return {start,span,marker,points,value,min,max};
@@ -21,8 +49,9 @@ function axisLabel(value) {
   return Math.abs(value)<.01?value.toExponential(1):Number(value.toPrecision(3)).toString();
 }
 
-export function renderChart(ctx,{width:w,height:h,props:p,time,sample}) {
-  const model=chartWindow(time,p,sample),left=w*.14,right=w*.86,top=h*.25,bottom=h*.78;
+export function renderChart(ctx,{width:w,height:h,props:p,time,sample,getChartRange}) {
+  const fixed=p.scale==='fixed'&&Number.isFinite(p.min)&&Number.isFinite(p.max)&&p.max>p.min;
+  const model=chartWindow(time,p,sample,240,fixed?null:getChartRange?.(p.field)),left=w*.14,right=w*.86,top=h*.25,bottom=h*.78;
   const x=f=>left+(right-left)*f,y=v=>bottom-(v-model.min)/(model.max-model.min)*(bottom-top);
   ctx.fillStyle=p.color;ctx.font=`600 ${h*.09}px system-ui`;ctx.fillText(p.label||'CHART',w*.06,h*.13,w*.45);
   ctx.textAlign='right';ctx.fillStyle='#ffffff';ctx.fillText(model.value===null?'—':`${model.value.toFixed(2)} ${p.unit||''}`,right,h*.13,w*.34);
