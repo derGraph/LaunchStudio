@@ -1,7 +1,7 @@
 import {overlayActive,validateTiming,trimTiming} from './overlay-timing.js';
 import {createHistory} from './history.js';
 import {snapOverlay,drawAlignmentGuides,overlayGuides} from './guides.js';
-import {parseCSV, buildSeries, sample, dataTime} from './data.js';
+import {parseCSV, buildSeries, sample, dataTime, detectTimeUnit} from './data.js';
 import {registry, registerOverlay, migrateLegacyOverlays} from './plugins.js';
 import {operations, validateNodes, createEvaluator, parseEnumMappings, ensureGroundHeightNode, migrateHeightReferences} from './nodes.js';
 import {fillOverlayBackground} from './rendering.js';
@@ -220,7 +220,7 @@ async function loadCSV(text,name,url='') {
   $('status').textContent='Indexing telemetry…';await new Promise(r=>setTimeout(r,20));
   const csv=parseCSV(text);if(generation!==csvGeneration)return;
   const timeColumn=state.pendingMapping?.column || csv.headers.find(h=>/timestamp|^time$|^time[_ ]|^date/i.test(h))||csv.headers[0];
-  const timeUnit=state.pendingMapping?.unit || (/us|micro/i.test(timeColumn)?'us':/ms|milli/i.test(timeColumn)?'ms':/date/i.test(timeColumn)?'iso':'s');
+  const timeUnit=state.pendingMapping?.unit || detectTimeUnit(csv,timeColumn);
   const series=buildSeries(csv,timeColumn,timeUnit);
   state.csv=csv;state.csvName=name;state.csvURL=url;state.timeColumn=timeColumn;state.timeUnit=timeUnit;state.series=series;state.pendingMapping=null;
   updateDataUI();renderInspector();notice(`Telemetry ready · ${series.count.toLocaleString()} samples`);

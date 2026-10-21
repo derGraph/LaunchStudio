@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, existsSync} from 'node:fs';
-import {parseCSV, buildSeries, sample, dataTime, referenceValue} from '../web/data.js';
+import {parseCSV, buildSeries, sample, dataTime, referenceValue, detectTimeUnit, parseISOTime} from '../web/data.js';
 import {registry, registerOverlay} from '../web/plugins.js';
 
 test('CSV parses quoted separators, escaped quotes, CRLF, BOM and multiline fields',()=>{
@@ -45,4 +45,29 @@ test('actual DEMO4 telemetry produces complete sparse series and finite altitude
   const series=buildSeries(csv,'timestamp_us','us');
   assert.equal(series.count,136089);assert.ok(Math.abs(series.duration-71.044755)<1e-6);
   assert.ok(series.fields.baro_height.length>100);assert.ok(Number.isFinite(sample(series.fields.baro_height,10)));
+});
+
+test('ISO values are detected under generic time headers before building a series',()=>{
+  for(const header of ['time','timestamp','time_iso','date']){
+    const csv=parseCSV(`${header},altitude\n,0\n 2026-10-21T12:00:00.125+02:00 ,1\n2026-10-21T10:00:02.625Z,2`);
+    const unit=detectTimeUnit(csv,header);
+    assert.equal(unit,'iso');assert.equal(buildSeries(csv,header,unit).duration,2.5);
+  }
+});
+test('numeric timestamp detection preserves units without substring collisions',()=>{
+  for(const [header,unit] of [['timestamp_us','us'],['time_ms','ms'],['time (µs)','us'],['time','s'],['time_status','s']]){
+    assert.equal(detectTimeUnit(parseCSV(`${header},value\n1000,1`),header),unit);
+  }
+});
+
+test('database ISO timestamps support short UTC offsets and microseconds',()=>{
+  const first='2026-10-17 15:07:50.000266+00';
+  const csv=parseCSV(`time,holddown_thrust_1_high_sample,holddown_thrust_2_high_sample\n${first},-600.0,-899.0\n2026-10-17 15:07:50.000766+00,-601.0,-898.0`);
+  assert.equal(detectTimeUnit(csv,'time'),'iso');
+  const series=buildSeries(csv,'time','iso');
+  assert.equal(series.count,2);assert.ok(Math.abs(series.duration-.0005)<.000001);
+  assert.equal(series.fields.holddown_thrust_1_high_sample[0].v,-600);
+  assert.equal(parseISOTime(first),parseISOTime('2026-10-17T17:07:50.000266+02:00'));
+  assert.equal(parseISOTime(first),parseISOTime('2026-10-17T15:07:50.000266Z'));
+  assert.equal(parseISOTime(first),parseISOTime('2026-10-17T17:07:50.000266+0200'));
 });

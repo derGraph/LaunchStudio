@@ -20,10 +20,36 @@ export function parseCSV(text) {
   return {headers, rows};
 }
 
+export function parseISOTime(value) {
+  const text=String(value??'').trim();
+  const match=text.match(/^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}:\d{2})(?:[.,](\d+))?([Zz]|[+-]\d{2}(?::?\d{2})?)?$/);
+  if(!match)return Date.parse(text)/1000;
+  let zone=match[4]??'';
+  if(/^[+-]\d{2}$/.test(zone))zone+=':00';
+  else if(/^[+-]\d{4}$/.test(zone))zone=zone.slice(0,3)+':'+zone.slice(3);
+  if(zone.toLowerCase()==='z')zone='Z';
+  return Date.parse(`${match[1]}T${match[2]}${zone}`)/1000+Number('0.'+(match[3]||'0'));
+}
+
+export function detectTimeUnit(csv,timeColumn) {
+  const index=csv.headers.indexOf(timeColumn);
+  // Inspect values first: headers such as "time" and "timestamp" can contain
+  // either elapsed numbers or ISO dates. A date must not become numeric seconds.
+  let inspected=0;
+  for(const row of csv.rows){
+    const value=row[index]?.trim();if(!value)continue;
+    if(/^\d{4}-\d{2}-\d{2}(?:[Tt ]|$)/.test(value)&&Number.isFinite(parseISOTime(value)))return 'iso';
+    if(++inspected>=100)break;
+  }
+  if(/(?:^|[_ (])(?:us|µs|μs)(?:$|[_ )])|micro/i.test(timeColumn))return 'us';
+  if(/(?:^|[_ (])ms(?:$|[_ )])|milli/i.test(timeColumn))return 'ms';
+  return /date|iso/i.test(timeColumn)?'iso':'s';
+}
+
 export function buildSeries(csv, timeColumn, unit) {
   const index = csv.headers.indexOf(timeColumn), scale = {s:1, ms:1e-3, us:1e-6, iso:1}[unit];
   if (index < 0 || !scale) throw new Error('Choose a valid timestamp column and unit.');
-  const records = csv.rows.map(row => ({row, time: unit === 'iso' ? Date.parse(row[index]) / 1000 : row[index]?.trim() ? Number(row[index]) * scale : NaN})).filter(r => Number.isFinite(r.time)).sort((a,b) => a.time-b.time);
+  const records = csv.rows.map(row => ({row, time: unit === 'iso' ? parseISOTime(row[index]) : row[index]?.trim() ? Number(row[index]) * scale : NaN})).filter(r => Number.isFinite(r.time)).sort((a,b) => a.time-b.time);
   if (!records.length) throw new Error('No valid timestamps in this column.');
   const origin = records[0].time;
   const fields = Object.fromEntries(csv.headers.filter(h => h !== timeColumn).map(h => [h, []]));

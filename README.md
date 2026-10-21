@@ -72,7 +72,7 @@ time_s,altitude_m,speed_mps,state
 
 For this example, select `time_s` as the timestamp column and **Seconds** as the unit. Column names are yours to choose; flight-specific names are not required.
 
-Comma-, semicolon-, and tab-separated files are supported, including quoted fields. Timestamps can be seconds, milliseconds, microseconds, or ISO date/time strings. Automatic detection is a convenience—check the selected column and unit before editing.
+Comma-, semicolon-, and tab-separated files are supported, including quoted fields. Timestamps can be seconds, milliseconds, microseconds, or ISO date/time strings. ISO date/time values are detected from the column contents, including under generic `time` or `timestamp` headers. Database-style timestamps such as `2026-10-17 15:07:50.000266+00` are supported, including fractional seconds and short timezone offsets. Numeric units are inferred from header suffixes such as `_ms` and `_us`. Automatic detection is a convenience—check the selected column and unit before editing.
 
 Timestamps are sorted and normalized so the earliest valid timestamp becomes CSV time zero. Rows with invalid timestamps are ignored. Sparse fields are indexed independently, so an empty cell does not erase the preceding value in another channel.
 
