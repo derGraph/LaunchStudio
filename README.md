@@ -201,7 +201,7 @@ String keys are also supported. Numeric keys such as `1` and `1.0` are equivalen
 
 The editor automatically saves changes in the browser and restores the latest project after refresh. Wait for **Saved in browser** after importing a large file.
 
-Browser storage retains overlay and calculation settings, synchronization, export preferences, playhead position, selection, playback settings, and loaded plugin source. Imported video and CSV files are stored in IndexedDB when browser storage permits it.
+Browser storage retains overlay and calculation settings, synchronization, export preferences, playhead position, selection, playback settings, and loaded plugin source. Imported video and CSV files are stored in IndexedDB when browser storage permits it. Browser storage keeps one video slot and one CSV slot. Importing identical bytes again (including from a project bundle) reuses the stored asset; replacing media overwrites its slot. Autosave stores references rather than another copy of the media. Byte comparisons use bounded chunks to avoid loading an entire video into memory. Downloaded project bundles and server export-cache files are separate files and are not deduplicated against browser storage.
 
 Autosave is specific to the browser profile and site address. Changing between `localhost` and `127.0.0.1`, changing the port, clearing site data, or browser storage eviction can make the saved project unavailable. Storage failures are reported; affected files must be reimported. Use one editor tab per project to avoid competing autosaves.
 
