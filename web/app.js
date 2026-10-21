@@ -303,6 +303,13 @@ canvas.onpointerdown=e=>{if(exporting)return;const p=pointer(e),l=[...state.laye
 canvas.onpointermove=e=>{if(!dragging)return;const p=pointer(e),l=state.layers.find(l=>l.id===dragging.id);if(!l)return;const position={x:p.x-dragging.dx,y:p.y-dragging.dy};if(state.guides&&!e.altKey){const snapped=snapOverlay(l,position,state.layers.filter(item=>overlayActive(item,video.currentTime)),canvas.getBoundingClientRect(),dragging.locks);l.x=snapped.x;l.y=snapped.y;dragging.locks=snapped.locks;dragging.lines=snapped.lines;}else{l.x=position.x;l.y=position.y;dragging.locks={};dragging.lines=[];}constrain(l);for(const k of ['x','y']){const input=$(`prop-layer-${k}`);if(input)input.value=(l[k]*100).toFixed(1);}};
 canvas.onpointerup=canvas.onpointercancel=()=>dragging=null;
 
+$('saveConfig').onclick=()=>{
+  const invalid=$('nodeList').querySelector('textarea:invalid');if(invalid){invalid.reportValidity();notice('Fix enum mappings before saving.',true);return;}
+  const project=projectSnapshot();
+  project.video.url='';project.csv.url='';
+  download(new Blob([JSON.stringify(project,null,2)],{type:'application/json'}),'flight.config.json');
+  notice('Configuration saved without video or CSV. Open project restores it; then import your media.');
+};
 $('saveProject').onclick=action(async()=>{
   const invalid=$('nodeList').querySelector('textarea:invalid');if(invalid){invalid.reportValidity();notice('Fix enum mappings before saving.',true);return;}
   const button=$('saveProject');button.disabled=true;
@@ -432,7 +439,7 @@ $('export').onclick=action(async()=>{
   const chosen=await chooseExportSettings(sources);if(!chosen)return;
   const wasPaused=video.paused;video.pause();let job,completed=false;
   exporting=true;cancelExport=false;document.body.classList.add('exporting');
-  $('export').textContent='Cancel export';$('loadProject').disabled=true;$('saveProject').disabled=true;
+  $('export').textContent='Cancel export';$('loadProject').disabled=true;$('saveProject').disabled=true;$('saveConfig').disabled=true;
   showExportProgress('Preparing export…','Reading original video settings.');
   try{
     job=await exportRequest('start',{name:chosen.name,muted:chosen.muted,settings:chosen.settings});
@@ -468,7 +475,7 @@ $('export').onclick=action(async()=>{
   }finally{
     if(job&&!completed)await exportRequest('cancel',{id:job.id}).catch(()=>{});
     if(!job&&chosen.imported)await exportRequest('discard',{name:chosen.name}).catch(()=>{});
-    exporting=false;$('dismissExportProgress').hidden=false;document.body.classList.remove('exporting');$('export').textContent='↗ Export video';$('loadProject').disabled=false;$('saveProject').disabled=false;
+    exporting=false;$('dismissExportProgress').hidden=false;document.body.classList.remove('exporting');$('export').textContent='↗ Export video';$('loadProject').disabled=false;$('saveProject').disabled=false;$('saveConfig').disabled=false;
     $('resolution').textContent=`${canvas.width} × ${canvas.height}`;
     if(!wasPaused)video.play().catch(()=>{});
   }

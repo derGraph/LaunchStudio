@@ -205,7 +205,9 @@ Browser storage retains overlay and calculation settings, synchronization, expor
 
 Autosave is specific to the browser profile and site address. Changing between `localhost` and `127.0.0.1`, changing the port, clearing site data, or browser storage eviction can make the saved project unavailable. Storage failures are reported; affected files must be reimported. Use one editor tab per project to avoid competing autosaves.
 
-For a portable backup, click **Save project** to download a `.telemetry` file containing your video, CSV, configuration, and export preferences. **Open project** restores it without reimporting media. The video is stored without re-encoding, so the project file will be roughly as large as the original media. Custom plugin code is not included; load required plugins before opening the project. Older JSON project files still open, but their media may need to be reimported.
+**Save config** downloads a small `flight.config.json` containing overlay layouts and visibility intervals, calculation nodes, CSV mapping, synchronization, mission T₀, launch height, and export settings. It contains no video, CSV data, or plugin code. Restore it with **Open project**, then import the matching video and CSV and load any required plugins.
+
+For a portable backup including media, click **Save project** to download a `.telemetry` file containing your video, CSV, configuration, and export preferences. **Open project** restores it without reimporting media. The video is stored without re-encoding, so the project file will be roughly as large as the original media. Custom plugin code is not included; load required plugins before opening the project. Older JSON project files still open, but their media may need to be reimported.
 
 ### What is a `.telemetry` file?
 
