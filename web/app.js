@@ -1,3 +1,4 @@
+import {overlayActive,validateTiming,trimTiming} from './overlay-timing.js';
 import {createHistory} from './history.js';
 import {snapOverlay,drawAlignmentGuides,overlayGuides} from './guides.js';
 import {parseCSV, buildSeries, sample, dataTime} from './data.js';
@@ -48,7 +49,7 @@ for(const event of ['input','change','click','pointerup'])document.addEventListe
 document.addEventListener('keydown',e=>{
   if(!(e.ctrlKey||e.metaKey)||e.altKey||!['z','y'].includes(e.key.toLowerCase()))return;
   if(e.target.matches('input,textarea,[contenteditable="true"]'))return;
-  if(exporting||activeActions||dragging||document.querySelector('dialog[open]'))return;
+  if(exporting||activeActions||dragging||trimming||document.querySelector('dialog[open]'))return;
   e.preventDefault();recordEdit();applyEdit(e.key.toLowerCase()==='y'||e.shiftKey?editHistory.redo():editHistory.undo());
 });
 function autosave(force=false) {
@@ -98,9 +99,42 @@ function setTab(name) {document.querySelectorAll('[data-tab]').forEach(b=>b.clas
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
 
 function renderLayers() {
+  renderOverlayTimeline();
   $('layers').innerHTML=state.layers.map((l,i)=>`<div class="layer ${l.id===state.selected?'selected':''}" data-id="${esc(l.id)}" tabindex="0" role="button" aria-label="Select ${esc(l.name)}"><span class="layer-symbol">${icons[l.type]||'◇'}</span><span class="layer-info"><strong>${esc(l.name)}</strong><small>${esc(fieldLabel(l.props.field)||registry.get(l.type)?.label||l.type)}</small></span><button data-visibility="${esc(l.id)}" title="${l.visible?'Hide':'Show'} layer">${l.visible?'◉':'○'}</button><span class="muted" style="font-size:9px">${String(i+1).padStart(2,'0')}</span></div>`).join('');
   $('layers').querySelectorAll('.layer').forEach(el=>{const choose=()=>{state.selected=el.dataset.id;renderLayers();renderInspector();setTab('element');};el.onclick=choose;el.onkeydown=e=>{if(e.key==='Enter')choose();};});
   $('layers').querySelectorAll('[data-visibility]').forEach(el=>el.onclick=e=>{e.stopPropagation();const l=state.layers.find(l=>l.id===el.dataset.visibility);l.visible=!l.visible;renderLayers();renderInspector();});
+}
+let trimming=false;
+function renderOverlayTimeline(){
+  if(trimming)return;
+  const host=$('overlayTimeline'),controls=$('overlayTimingControls'),duration=video.duration;
+  host.innerHTML='';controls.innerHTML='';
+  if(!Number.isFinite(duration)||duration<=0)return;
+  for(const layer of state.layers){
+    const row=document.createElement('div');row.className='overlay-time-row';
+    const name=document.createElement('button');name.className='overlay-time-name';name.textContent=layer.name;name.title=layer.name;name.onclick=()=>{state.selected=layer.id;renderLayers();renderInspector();};
+    const track=document.createElement('div');track.className='overlay-time-track';
+    const bar=document.createElement('div');bar.className='overlay-time-bar'+(layer.id===state.selected?' selected':'')+(!layer.visible?' disabled':'');
+    const paint=()=>{const start=Math.min(duration,layer.startTime??0),end=Math.min(duration,layer.endTime??duration);bar.style.left=`${start/duration*100}%`;bar.style.width=`${Math.max(0,end-start)/duration*100}%`;bar.title=`${layer.name}: ${start.toFixed(2)}–${end.toFixed(2)} s`;};paint();
+    bar.onclick=()=>{state.selected=layer.id;renderLayers();renderInspector();};
+    for(const edge of ['start','end']){
+      const handle=document.createElement('button');handle.className='overlay-trim '+edge;handle.title=`Drag ${edge} time`;handle.setAttribute('aria-label',`${layer.name} ${edge} time`);
+      handle.onclick=e=>e.stopPropagation();
+      handle.onpointerdown=e=>{if(exporting)return;e.preventDefault();e.stopPropagation();recordEdit();trimming=true;state.selected=layer.id;handle.setPointerCapture(e.pointerId);};
+      handle.onpointermove=e=>{if(!handle.hasPointerCapture(e.pointerId))return;const rect=track.getBoundingClientRect();Object.assign(layer,trimTiming(layer,edge,(e.clientX-rect.left)/rect.width*duration,duration));paint();};
+      const finish=e=>{if(!trimming)return;trimming=false;if(handle.hasPointerCapture(e.pointerId))handle.releasePointerCapture(e.pointerId);recordEdit();autosave();renderLayers();renderInspector();};
+      handle.onpointerup=handle.onpointercancel=finish;bar.append(handle);
+    }
+    const marker=document.createElement('span');marker.className='overlay-playhead';track.append(bar,marker);row.append(name,track);host.append(row);
+  }
+  const layer=selected();if(!layer)return;
+  controls.innerHTML=`<span>VIDEO SECONDS</span><label>Show from <input id="overlayStart" type="number" min="0" step="0.01" value="${layer.startTime??0}"></label><label>Hide at <input id="overlayEnd" type="number" min="0" step="0.01" placeholder="Video end" value="${layer.endTime??''}"></label><button id="overlayStartHere">Start here</button><button id="overlayEndHere">End here</button><button id="overlayAllTime">Full video</button>`;
+  const change=(key,value)=>{const candidate={...layer,[key]:value};try{validateTiming(candidate);}catch(error){notice(error.message,true);renderOverlayTimeline();return;}layer[key]=value;renderOverlayTimeline();};
+  $('overlayStart').onchange=e=>change('startTime',e.target.value===''?0:e.target.valueAsNumber);
+  $('overlayEnd').onchange=e=>change('endTime',e.target.value===''?null:e.target.valueAsNumber);
+  $('overlayStartHere').onclick=()=>change('startTime',video.currentTime);
+  $('overlayEndHere').onclick=()=>change('endTime',video.currentTime);
+  $('overlayAllTime').onclick=()=>{delete layer.startTime;delete layer.endTime;renderOverlayTimeline();};
 }
 function control(c,prefix, value) {
   const id=`prop-${prefix}-${c.key}`, attrs=`id="${esc(id)}" data-prop="${esc(c.key)}" data-group="${prefix}"`;
@@ -179,7 +213,7 @@ async function loadVideo(url,name) {
   const size=previewSize(video.videoWidth,video.videoHeight);canvas.width=size.width;canvas.height=size.height;
   canvas.classList.add('loaded');$('emptyState').hidden=true;$('previewName').textContent=name;$('clipName').textContent=name;
   $('videoMeta').textContent=`Preview ${canvas.width} × ${canvas.height} · ${timecode(video.duration)} · export uses original`;$('resolution').textContent=`${canvas.width} × ${canvas.height}`;$('scrub').max=video.duration;
-  $('ruler').innerHTML=Array.from({length:6},(_,i)=>`<span>${timecode(video.duration*i/5).slice(0,5)}</span>`).join('');notice(`Video ready · ${name}`);
+  $('ruler').innerHTML=Array.from({length:6},(_,i)=>`<span>${timecode(video.duration*i/5).slice(0,5)}</span>`).join('');renderOverlayTimeline();notice(`Video ready · ${name}`);
 }
 async function loadCSV(text,name,url='') {
   const generation=++csvGeneration;
@@ -233,7 +267,7 @@ function draw(source=video,target=canvas,mediaTime=source.currentTime,overlayOnl
   if(!overlayOnly){ctx.fillStyle='#111719';ctx.fillRect(0,0,w,h);if(source.readyState>=2)ctx.drawImage(source,0,0,w,h);}
   const resolve=evaluator(),getChartRange=chartRangeProvider, time=dataTime(mediaTime,state.sync), inRange=state.series&&time>=0&&time<=state.series.duration;
   for(const l of state.layers) {
-    if(!l.visible)continue;const plugin=registry.get(l.type);if(!plugin)continue;
+    if(!overlayActive(l,mediaTime))continue;const plugin=registry.get(l.type);if(!plugin)continue;
     const x=l.x*w,y=l.y*h,width=l.w*w,height=l.h*h;
     ctx.save();ctx.translate(x,y);ctx.globalAlpha=l.opacity;
     ctx.beginPath();ctx.roundRect(0,0,width,height,Math.min(width,height)*.07);fillOverlayBackground(ctx,l);ctx.clip();
@@ -242,12 +276,13 @@ function draw(source=video,target=canvas,mediaTime=source.currentTime,overlayOnl
     ctx.restore();
     if(state.guides&&!exporting&&l.id===state.selected){ctx.save();ctx.strokeStyle='#b9ef63';ctx.lineWidth=Math.max(1,w/600);ctx.setLineDash([5,4]);ctx.strokeRect(x,y,width,height);ctx.setLineDash([]);for(const [a,b] of [[x,y],[x+width,y],[x,y+height],[x+width,y+height]]){ctx.fillStyle='#b9ef63';ctx.fillRect(a-3,b-3,6,6);}ctx.restore();}
   }
-  if(state.guides&&dragging&&!exporting&&!overlayOnly)drawAlignmentGuides(ctx,w,h,[...overlayGuides(state.layers),...(dragging?.lines||[]).map(line=>({...line,active:true}))],canvas.getBoundingClientRect());
+  if(state.guides&&dragging&&!exporting&&!overlayOnly)drawAlignmentGuides(ctx,w,h,[...overlayGuides(state.layers.filter(l=>overlayActive(l,mediaTime))),...(dragging?.lines||[]).map(line=>({...line,active:true}))],canvas.getBoundingClientRect());
   if(overlayOnly)return;
   const now=performance.now();
   if(!source.paused&&!source.ended&&now-lastUIUpdate<100)return;
   lastUIUpdate=now;
   $('timecode').innerHTML=`${timecode(mediaTime)} <span>/ ${timecode(source.duration)}</span>`;$('scrub').value=source.currentTime;
+  $('overlayTimeline').style.setProperty('--playhead',`${Math.max(0,Math.min(100,mediaTime/source.duration*100))}%`);
   $('syncReadout').textContent=`CSV ${time.toFixed(3)} s · ${state.sync.rate}×`;$('sampleState').textContent=!state.series?'NO DATA':inRange?'● DATA IN RANGE':'○ OUTSIDE DATA RANGE';
   if(!$('nodesPanel').hidden)for(const output of $('nodeList').querySelectorAll('[data-node-value]')){const v=resolve('node:'+output.dataset.nodeValue,time);output.textContent=v==null?'—':typeof v==='number'?v.toFixed(3):String(v);}
 }
@@ -264,8 +299,8 @@ $('mute').onclick=()=>{video.muted=!video.muted;$('mute').textContent=video.mute
 document.addEventListener('keydown',action(async e=>{if(exporting||$('addDialog').open||['INPUT','SELECT','TEXTAREA','BUTTON'].includes(document.activeElement.tagName))return;if(e.code==='Space'){e.preventDefault();await togglePlay();}else if(['ArrowLeft','ArrowRight'].includes(e.code)){e.preventDefault();video.pause();video.currentTime=Math.max(0,Math.min(video.duration||0,video.currentTime+(e.code==='ArrowRight'?1:-1)*(e.shiftKey?1:1/60)));}}));
 let dragging;
 function pointer(e) {const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height};}
-canvas.onpointerdown=e=>{if(exporting)return;const p=pointer(e),l=[...state.layers].reverse().find(l=>l.visible&&p.x>=l.x&&p.x<=l.x+l.w&&p.y>=l.y&&p.y<=l.y+l.h);state.selected=l?.id;if(l){dragging={id:l.id,dx:p.x-l.x,dy:p.y-l.y};canvas.setPointerCapture(e.pointerId);}renderLayers();renderInspector();};
-canvas.onpointermove=e=>{if(!dragging)return;const p=pointer(e),l=state.layers.find(l=>l.id===dragging.id);if(!l)return;const position={x:p.x-dragging.dx,y:p.y-dragging.dy};if(state.guides&&!e.altKey){const snapped=snapOverlay(l,position,state.layers,canvas.getBoundingClientRect(),dragging.locks);l.x=snapped.x;l.y=snapped.y;dragging.locks=snapped.locks;dragging.lines=snapped.lines;}else{l.x=position.x;l.y=position.y;dragging.locks={};dragging.lines=[];}constrain(l);for(const k of ['x','y']){const input=$(`prop-layer-${k}`);if(input)input.value=(l[k]*100).toFixed(1);}};
+canvas.onpointerdown=e=>{if(exporting)return;const p=pointer(e),l=[...state.layers].reverse().find(l=>overlayActive(l,video.currentTime)&&p.x>=l.x&&p.x<=l.x+l.w&&p.y>=l.y&&p.y<=l.y+l.h);state.selected=l?.id;if(l){dragging={id:l.id,dx:p.x-l.x,dy:p.y-l.y};canvas.setPointerCapture(e.pointerId);}renderLayers();renderInspector();};
+canvas.onpointermove=e=>{if(!dragging)return;const p=pointer(e),l=state.layers.find(l=>l.id===dragging.id);if(!l)return;const position={x:p.x-dragging.dx,y:p.y-dragging.dy};if(state.guides&&!e.altKey){const snapped=snapOverlay(l,position,state.layers.filter(item=>overlayActive(item,video.currentTime)),canvas.getBoundingClientRect(),dragging.locks);l.x=snapped.x;l.y=snapped.y;dragging.locks=snapped.locks;dragging.lines=snapped.lines;}else{l.x=position.x;l.y=position.y;dragging.locks={};dragging.lines=[];}constrain(l);for(const k of ['x','y']){const input=$(`prop-layer-${k}`);if(input)input.value=(l[k]*100).toFixed(1);}};
 canvas.onpointerup=canvas.onpointercancel=()=>dragging=null;
 
 $('saveProject').onclick=action(async()=>{
@@ -294,7 +329,7 @@ function validateProject(p,local=false) {
   if(p.sync.missionT0!=null&&!Number.isFinite(p.sync.missionT0))throw new Error('Invalid mission T₀.');
   migrateLegacyOverlays(p.layers);
   if(p.launchHeight!=null&&!Number.isFinite(p.launchHeight))throw new Error('Invalid launch height.');
-  for(const l of p.layers){if(!local&&!registry.has(l.type))throw new Error(`Load the "${l.type}" plugin before opening this project.`);if(!l.props||typeof l.props!=='object'||typeof l.name!=='string'||typeof l.id!=='string'||!['x','y','w','h','opacity'].every(k=>Number.isFinite(l[k])))throw new Error('Invalid overlay in project.');if(l.backgroundOpacity!=null&&!Number.isFinite(l.backgroundOpacity))throw new Error('Invalid background opacity.');l.backgroundOpacity=Math.max(0,Math.min(1,l.backgroundOpacity??1));constrain(l);l.opacity=Math.max(0,Math.min(1,l.opacity));for(const key of ['color','background'])if(!/^#[0-9a-f]{6}$/i.test(l.props[key]))throw new Error('Invalid overlay color.');}
+  for(const l of p.layers){validateTiming(l);if(!local&&!registry.has(l.type))throw new Error(`Load the "${l.type}" plugin before opening this project.`);if(!l.props||typeof l.props!=='object'||typeof l.name!=='string'||typeof l.id!=='string'||!['x','y','w','h','opacity'].every(k=>Number.isFinite(l[k])))throw new Error('Invalid overlay in project.');if(l.backgroundOpacity!=null&&!Number.isFinite(l.backgroundOpacity))throw new Error('Invalid background opacity.');l.backgroundOpacity=Math.max(0,Math.min(1,l.backgroundOpacity??1));constrain(l);l.opacity=Math.max(0,Math.min(1,l.opacity));for(const key of ['color','background'])if(!/^#[0-9a-f]{6}$/i.test(l.props[key]))throw new Error('Invalid overlay color.');}
   if(new Set(p.layers.map(l=>l.id)).size!==p.layers.length)throw new Error('Duplicate layer identifiers.');
   for(const item of [p.video,p.csv])if(!local&&item?.url&&!media.some(m=>m.url===item.url))throw new Error('Project references media that is not in this workspace. Import the files first or restore them to the project folder.');
 }

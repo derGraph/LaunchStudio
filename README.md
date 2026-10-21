@@ -118,6 +118,12 @@ Select a layer to edit its source, appearance, and geometry. Positions and dimen
 
 **Transparent background** removes the panel fill while keeping the content visible. **Background opacity** controls the fill independently of overall layer opacity. This does not create an alpha-channel video export; overlays are composited onto the footage.
 
+### Overlay timing
+
+Each overlay has a bar below the video and data tracks in the timeline. Select its name or bar, then drag either end handle to set when it appears and disappears. Use **Show from** and **Hide at** for exact video seconds, or **Start here** and **End here** to use the playhead. **Full video** resets the interval; a blank end follows the video end.
+
+The start is inclusive and the end is exclusive. These times use the video timeline, independently of CSV anchors and mission T₀. The layer’s visibility toggle still overrides its interval. Timing applies to preview and export, is saved with the project, and supports undo/redo. Existing projects default to full-video visibility. To show the same content in separate intervals, duplicate the overlay and assign each copy its own interval.
+
 ### Signal traces
 
 The data scrolls beneath a vertical line fixed at the center of the graph. The horizontal axis is relative to the current CSV time: a 10-second window shows five seconds before and five seconds after it. There is no “NOW + timestamp” text label.

@@ -448,7 +448,9 @@ h1 {
   color:#657b85;
 }
 .timeline {
-  height:212px;
+  flex:0 0 auto;
+  max-height:45%;
+  overflow-y:auto;
   border-top:1px solid var(--line);
   background:#161c1f;
   position:relative;
@@ -977,3 +979,18 @@ body.exporting main {
   border-radius:8px;
 }
 .export-estimate strong { color:var(--accent);font-size:22px; }
+
+#overlayTimeline { max-height:130px; overflow-y:auto; margin-top:10px; }
+.overlay-time-row { display:flex; align-items:center; height:30px; gap:0; }
+.overlay-time-name { width:70px; flex-shrink:0; padding:4px; font-size:9px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
+.overlay-time-track { position:relative; height:24px; flex:1; background:#101719; overflow:hidden; }
+.overlay-time-bar { position:absolute; top:2px; height:20px; background:#315651; border:1px solid #6acdc5; border-radius:3px; cursor:pointer; }
+.overlay-time-bar.selected { background:#485e2d; border-color:var(--accent); }
+.overlay-time-bar.disabled { opacity:.35; }
+.overlay-trim { position:absolute; top:0; bottom:0; width:9px; min-width:0; padding:0; border:0; border-radius:0; background:#b9ef6380; cursor:ew-resize; touch-action:none; }
+.overlay-trim.start { left:0; }.overlay-trim.end { right:0; }
+.overlay-playhead { position:absolute; top:0; bottom:0; left:var(--playhead,0%); border-left:1px solid white; pointer-events:none; }
+#overlayTimingControls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:8px; font-size:10px; }
+#overlayTimingControls label { display:flex; align-items:center; gap:5px; }
+#overlayTimingControls input { width:85px; padding:4px; }
+#overlayTimingControls button { font-size:10px; padding:5px; }
