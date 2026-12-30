@@ -61,11 +61,16 @@ export function buildSeries(csv, timeColumn, unit) {
   return {fields, duration: records.at(-1).time-origin, origin, count: records.length};
 }
 
-export function sample(points, time, interpolate = true) {
-  if (!points?.length || time < points[0].t) return null;
+export function sampleIndex(points, time) {
   let lo = 0, hi = points.length;
   while (lo < hi) { const mid = (lo+hi) >>> 1; if (points[mid].t <= time) lo = mid+1; else hi = mid; }
-  const a = points[lo-1], b = points[lo];
+  return lo - 1;
+}
+
+export function sample(points, time, interpolate = true) {
+  if (!points?.length || time < points[0].t) return null;
+  const index = sampleIndex(points, time);
+  const a = points[index], b = points[index + 1];
   if (interpolate && b && typeof a.v === 'number' && typeof b.v === 'number' && b.t > a.t) return a.v + (b.v-a.v)*(time-a.t)/(b.t-a.t);
   return a.v;
 }

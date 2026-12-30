@@ -197,6 +197,16 @@ $('addNode').onclick=addNode;$('addNodeBottom').onclick=addNode;
 function addLayer(type, props={}) {
   const p=registry.get(type);const l={id:crypto.randomUUID(),type,name:p.label,x:.06,y:.08+(state.layers.length%5)*.15,w:.42,h:.115,opacity:1,backgroundOpacity:1,visible:true,props:{color:'#b9ef63',background:'#101c22',...p.defaults,...props}};
   if(l.props.field&&!fieldNames().includes(l.props.field))l.props.field=fieldNames()[0]||l.props.field;
+  if(type==='attitude'){
+    l.h=.3;
+    l.w=l.h*canvas.height/canvas.width;
+    l.backgroundOpacity=0;
+    for(const key of ['w','x','y','z']){
+      const name=p.defaults[key];
+      const field=rawFields().find(f=>[name,'fli_'+name].includes(f.toLowerCase()));
+      if(field && !Object.hasOwn(props,key))l.props[key]=field;
+    }
+  }
   if(type==='text'){l.w=.7;l.h=.06;} if(type==='sparkline'){l.w=.6;l.h=.14;}
   constrain(l);state.layers.push(l);state.selected=l.id;renderLayers();renderInspector();$('addDialog').close();setTab('element');return l;
 }
@@ -271,7 +281,7 @@ function draw(source=video,target=canvas,mediaTime=source.currentTime,overlayOnl
     const x=l.x*w,y=l.y*h,width=l.w*w,height=l.h*h;
     ctx.save();ctx.translate(x,y);ctx.globalAlpha=l.opacity;
     ctx.beginPath();ctx.roundRect(0,0,width,height,Math.min(width,height)*.07);fillOverlayBackground(ctx,l);ctx.clip();
-    try {plugin.render(ctx,{width,height,props:l.props,time,videoTime:mediaTime,series:inRange?state.series:null,value:resolve(l.props.field,time),launchHeight:state.launchHeight,sample:(field,t=time)=>resolve(field,t),sampleChart:chartSample,getChartRange});}
+    try {plugin.render(ctx,{width,height,props:l.props,time,interpolation:state.interpolation,videoTime:mediaTime,series:inRange?state.series:null,value:resolve(l.props.field,time),launchHeight:state.launchHeight,sample:(field,t=time)=>resolve(field,t),sampleChart:chartSample,getChartRange});}
     catch(error){if(!paintErrors.has(l.type)){paintErrors.add(l.type);notice(`Plugin ${l.type}: ${error.message}`,true);}}
     ctx.restore();
     if(state.guides&&!exporting&&l.id===state.selected){ctx.save();ctx.strokeStyle='#b9ef63';ctx.lineWidth=Math.max(1,w/600);ctx.setLineDash([5,4]);ctx.strokeRect(x,y,width,height);ctx.setLineDash([]);for(const [a,b] of [[x,y],[x+width,y],[x,y+height],[x+width,y+height]]){ctx.fillStyle='#b9ef63';ctx.fillRect(a-3,b-3,6,6);}ctx.restore();}

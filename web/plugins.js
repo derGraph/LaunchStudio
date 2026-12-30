@@ -1,3 +1,4 @@
+import attitude from './plugins/attitude.js';
 import {renderChart} from './chart.js';
 import {fitTextFont} from './rendering.js';
 // Each plugin owns its defaults, inspector schema, and Canvas 2D renderer.
@@ -48,6 +49,8 @@ registerOverlay({
   controls:[field,label,unit,{key:'window',label:'Visible time span (CSV seconds)',type:'number',min:.1,max:3600,step:.1},{key:'markerColor',label:'Marker color',type:'color'},{key:'scale',label:'Vertical scale',type:'select',options:[{value:'auto',label:'Automatic · entire recording'},{value:'fixed',label:'Fixed range'}]},{key:'min',label:'Minimum (fixed range)',type:'number',step:.1},{key:'max',label:'Maximum (fixed range)',type:'number',step:.1}],
   render:renderChart,
 });
+
+registerOverlay(attitude);
 
 export function migrateLegacyOverlays(layers) {
   for(const layer of layers){
